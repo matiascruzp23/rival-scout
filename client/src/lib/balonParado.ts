@@ -108,31 +108,78 @@ function leerFlags(flags: string): {
   };
 }
 
-export function extraerCorners(text: string, nombreArchivo: string): BalonParadoArchivo {
+// Categorías de Sportscode que pueden venir en Row. Cualquier otro valor, en
+// un CSV sin Timeline, se toma como el nombre del partido.
+const ES_CATEGORIA = /^(salidas?|circulacion|presion|transicion|detenidas?)( |$)|^g$/;
+
+export interface LecturaCsv {
+  archivos: BalonParadoArchivo[];
+  // Motivo cuando no se leyó ningún córner.
+  aviso?: string;
+}
+
+// Lee dos formatos:
+//   - El de Sportscode: Timeline con el partido y Row = "DETENIDAS A FAVOR".
+//   - Planilla de córners de varios partidos: Timeline vacío y Row con el
+//     partido (ej. "F28 EVE"); se separa en un archivo por partido.
+export function extraerCorners(text: string, nombreArchivo: string): LecturaCsv {
   const rows = parseCsv(text);
-  const partido = rows.find((r) => r['Timeline'])?.['Timeline'] || nombreArchivo.replace(/\.csv$/i, '');
-  const corners: CornerBP[] = rows
-    .filter((r) => norm(r['Row'] || '') === 'detenidas a favor' && norm(r['Acciones a balon parado'] || '') === 'corner')
-    .map((r): CornerBP => {
-      const zonaRaw = (r['Notes'] || '').trim().toUpperCase();
-      const flags = (r['Flags'] || '').trim();
-      const { lado, perfil, ladoDoble, perfilDoble } = leerFlags(flags);
-      return {
-        inicio: Number(r['Start time']) || 0,
-        pateador: r['Ungrouped'] ? nombrePropio(r['Ungrouped']) : '',
-        zona: CODIGOS.has(zonaRaw) ? (zonaRaw as ZonaCorner) : '',
-        zonaOriginal: zonaRaw && !CODIGOS.has(zonaRaw) ? zonaRaw : undefined,
-        lado,
-        perfil,
-        // Flags tal cual, solo cuando no se pudo leer lado o perfil (para el aviso).
-        flagsOriginal: !lado || !perfil ? flags : undefined,
-        ladoDoble: ladoDoble || undefined,
-        perfilDoble: perfilDoble || undefined,
-        resultado: r['RESULTADO'] || '',
-      };
-    })
-    .sort((a, b) => a.inicio - b.inicio);
-  return { nombre: nombreArchivo, partido, subidoEn: new Date().toISOString(), corners };
+  const sinNada = (motivo: string): LecturaCsv => ({ archivos: [], aviso: `${nombreArchivo}: ${motivo}` });
+  if (rows.length === 0) return sinNada('el archivo no tiene filas.');
+
+  const colAccion = Object.keys(rows[0]).find((c) => norm(c) === 'acciones a balon parado');
+  if (!colAccion) return sinNada('no tiene la columna "Acciones a balon parado".');
+
+  const timeline = rows.find((r) => r['Timeline'])?.['Timeline'];
+  const partidoArchivo = timeline || nombreArchivo.replace(/\.csv$/i, '');
+  const partidoFila = (r: Record<string, string>) =>
+    !timeline && r['Row'] && !ES_CATEGORIA.test(norm(r['Row'])) ? r['Row'] : '';
+
+  const porPartido = new Map<string, CornerBP[]>();
+  for (const r of rows) {
+    const deFila = partidoFila(r);
+    if (norm(r[colAccion] || '') !== 'corner') continue;
+    if (!deFila && norm(r['Row'] || '') !== 'detenidas a favor') continue;
+    const zonaRaw = (r['Notes'] || '').trim().toUpperCase();
+    const flags = (r['Flags'] || '').trim();
+    const { lado, perfil, ladoDoble, perfilDoble } = leerFlags(flags);
+    const corner: CornerBP = {
+      inicio: Number(r['Start time']) || 0,
+      pateador: r['Ungrouped'] ? nombrePropio(r['Ungrouped']) : '',
+      zona: CODIGOS.has(zonaRaw) ? (zonaRaw as ZonaCorner) : '',
+      zonaOriginal: zonaRaw && !CODIGOS.has(zonaRaw) ? zonaRaw : undefined,
+      lado,
+      perfil,
+      // Flags tal cual, solo cuando no se pudo leer lado o perfil (para el aviso).
+      flagsOriginal: !lado || !perfil ? flags : undefined,
+      ladoDoble: ladoDoble || undefined,
+      perfilDoble: perfilDoble || undefined,
+      resultado: r['RESULTADO'] || '',
+    };
+    const partido = deFila || partidoArchivo;
+    const lista = porPartido.get(partido);
+    if (lista) lista.push(corner);
+    else porPartido.set(partido, [corner]);
+  }
+
+  const subidoEn = new Date().toISOString();
+  if (porPartido.size === 0) {
+    if (!rows.some((r) => norm(r['Row'] || '') === 'detenidas a favor'))
+      return sinNada('no tiene filas "DETENIDAS A FAVOR" ni córners por partido en Row.');
+    // Partido sin córners etiquetados: se guarda igual, pero se avisa.
+    return {
+      archivos: [{ nombre: nombreArchivo, partido: partidoArchivo, subidoEn, corners: [] }],
+      aviso: `${nombreArchivo}: ninguna fila "DETENIDAS A FAVOR" dice "Corner" en "${colAccion}".`,
+    };
+  }
+  return {
+    archivos: [...porPartido].map(([partido, corners]) => ({
+      nombre: nombreArchivo,
+      partido,
+      subidoEn,
+      corners: corners.sort((a, b) => a.inicio - b.inicio),
+    })),
+  };
 }
 
 export interface CornerConPartido extends CornerBP {
@@ -143,7 +190,9 @@ export function todosLosCorners(data: BalonParadoData | null | undefined): Corne
   return (data?.archivos ?? []).flatMap((a) => a.corners.map((c) => ({ ...c, partido: a.partido })));
 }
 
+// Inicio 0 = el CSV no trae el tiempo (planilla de varios partidos).
 export function minuto(seg: number): string {
+  if (!seg) return '–';
   const m = Math.floor(seg / 60);
   const s = Math.floor(seg % 60);
   return `${m}:${String(s).padStart(2, '0')}`;

@@ -63,6 +63,7 @@ export default function BalonParadoPage() {
   useEffect(() => setData(rival.balonParado ?? null), [rival.balonParado]);
   const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [avisosCarga, setAvisosCarga] = useState<string[]>([]);
 
   const [lado, setLado] = useState<LadoCorner | "">("");
   const [perfil, setPerfil] = useState<PerfilCorner | "">("");
@@ -96,18 +97,30 @@ export default function BalonParadoPage() {
 
   async function onFiles(files: FileList | null) {
     if (!files?.length) return;
-    const nuevos = await Promise.all(
+    const lecturas = await Promise.all(
       [...files].map(async (f) => extraerCorners(await f.text(), f.name)),
     );
-    // Un CSV del mismo partido (mismo Timeline) reemplaza al anterior.
+    if (fileRef.current) fileRef.current.value = "";
+    setAvisosCarga(lecturas.flatMap((l) => (l.aviso ? [l.aviso] : [])));
+    const nuevos = lecturas.flatMap((l) => l.archivos);
+    if (nuevos.length === 0) return;
+    // Un CSV del mismo partido reemplaza al anterior.
     const porPartido = new Map(
-      (data?.archivos ?? []).map((a) => [a.partido, a]),
+      (data?.archivos ?? [])
+        // Una carga anterior del mismo archivo que se leyó con 0 córners
+        // (quedó con el nombre del archivo como partido) ya no sirve.
+        .filter(
+          (a) =>
+            a.corners.length > 0 ||
+            a.partido !== a.nombre.replace(/\.csv$/i, "") ||
+            !nuevos.some((n) => n.nombre === a.nombre),
+        )
+        .map((a) => [a.partido, a]),
     );
     for (const a of nuevos) porPartido.set(a.partido, a);
     const archivos = [...porPartido.values()].sort((a, b) =>
       a.partido.localeCompare(b.partido, "es", { numeric: true }),
     );
-    if (fileRef.current) fileRef.current.value = "";
     await guardar({ archivos });
   }
 
@@ -309,7 +322,8 @@ export default function BalonParadoPage() {
               <p className="text-sm text-slate-500 mt-0.5">
                 CSV de Sportscode con los córners etiquetados: pateador en{" "}
                 <em>Ungrouped</em>, zona en <em>Notes</em> (C, 1P, ACH, 2P, PP,
-                R) y lado/perfil en <em>Flags</em>.
+                R) y lado/perfil en <em>Flags</em>. El partido se toma de{" "}
+                <em>Timeline</em> o, si viene vacío, de <em>Row</em>.
               </p>
             </div>
             {!isViewer && (
@@ -335,6 +349,14 @@ export default function BalonParadoPage() {
               </div>
             )}
           </div>
+
+          {avisosCarga.length > 0 && (
+            <ul className="mt-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2 space-y-0.5">
+              {avisosCarga.map((a) => (
+                <li key={a}>Sin córners en {a}</li>
+              ))}
+            </ul>
+          )}
 
           {saveError && (
             <p className="mt-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">
