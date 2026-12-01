@@ -730,7 +730,8 @@ function aplicarReglaTorneo(
   scored: { player: Player; score: number; posicion: string }[],
   regla: TorneoRegla | null,
   players: Player[],
-  matchesAll: Match[] = []
+  matchesAll: Match[] = [],
+  maxCambiosSub21 = Infinity
 ): XISlotPick[] {
   if (!regla) return picks;
   const result = picks.map((p) => ({ ...p }));
@@ -814,8 +815,9 @@ function aplicarReglaTorneo(
         return b.score - a.score;
       });
 
+    let cambiosSub21 = 0;
     for (const candidato of candidatosFormativos) {
-      if (formativosCount >= minSub21) break;
+      if (formativosCount >= minSub21 || cambiosSub21 >= maxCambiosSub21) break;
       const objetivo = result
         .map((p, i) => ({ p, i }))
         .filter((x) => !esFormativo(x.p.player) && x.p.posicion === candidato.posicion)
@@ -832,6 +834,7 @@ function aplicarReglaTorneo(
       }
       aplicarCambio(objetivo.i, candidato);
       formativosCount += 1;
+      cambiosSub21 += 1;
       usedIds.add(candidato.player.id);
     }
   }
@@ -947,12 +950,27 @@ function playerPositionsPlayed(playerId: string, matchesDesc: Match[]): Map<stri
   return counts;
 }
 
-// Posición más frecuente de un jugador en los partidos recientes (o su
-// posición de ficha si nunca ha sido registrado en un XI).
-function playerTypicalPosition(playerId: string, matchesDesc: Match[]): string | null {
-  const counts = playerPositionsPlayed(playerId, matchesDesc);
-  if (counts.size === 0) return null;
-  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+// Posición más frecuente de un jugador en los partidos recientes (null si
+// nunca ha sido registrado en un XI). Se prefieren las posiciones que existen
+// en el sistema proyectado: un lateral en línea de 4 que también fue central
+// en línea de 3 compite como central si se proyecta línea de 3, en vez de
+// quedar fuera por un puesto que ese sistema no tiene.
+//
+// `afinidad` es 1 salvo que el puesto más habitual del jugador no exista en
+// ese sistema: ahí es la fracción de sus titularidades en el puesto al que se
+// lo corrió, para que los minutos que sumó en otro puesto no desplacen a un
+// especialista.
+function playerTypicalPosition(
+  playerId: string,
+  matchesDesc: Match[],
+  slotCounts: Record<string, number>
+): { posicion: string; afinidad: number } | null {
+  const entries = [...playerPositionsPlayed(playerId, matchesDesc).entries()].sort((a, b) => b[1] - a[1]);
+  if (entries.length === 0) return null;
+  const elegida = entries.find(([posicion]) => slotCounts[posicion] > 0) || entries[0];
+  if (elegida === entries[0]) return { posicion: elegida[0], afinidad: 1 };
+  const titularidades = entries.reduce((sum, [, veces]) => sum + veces, 0);
+  return { posicion: elegida[0], afinidad: elegida[1] / titularidades };
 }
 
 // Si un jugador estuvo en el XI, entró de cambio, o quedó en la banca de un
@@ -971,108 +989,19 @@ function convocatoriaCargada(match: Match): boolean {
   return match.lineup.length > 0 || (match.banca || []).length > 0;
 }
 
-// Estimación simple (no una predicción táctica) del XI para el próximo
-// partido: para cada posición habitual, elige a quién más minutos ha sumado
-// recientemente, dando más peso a los partidos más recientes que a los
-// antiguos, y excluye a quienes están marcados como baja ahora mismo, están
-// convocados a una selección nacional (no van a estar disponibles para el
-// club) o no fueron citados al partido más reciente de esa misma competencia
-// (salvo que haya sido por una suspensión, que ya se debería haber cumplido
-// para el próximo partido).
-// Si una posición queda sin nadie que la juegue habitualmente entre los
-// citados recientes, se completa con el mejor candidato disponible que haya
-// jugado ahí alguna vez (aunque no sea citado ni su posición principal)
-// antes de darla por sin cobertura.
-export function estimateNextXI(
-  players: Player[],
-  matches: Match[],
-  regla: TorneoRegla | null = null,
-  competenciaProxima?: string
-): XIEstimate {
-  const recent = sortMatchesDesc(matches);
-  const excluidosPorBaja = players.filter((p) => p.baja);
-  const excluidosPorSeleccion = players.filter((p) => p.enSeleccion && !p.baja);
-
-  // La convocatoria que define quién "no fue citado" es la del último
-  // partido de la MISMA competencia que se viene, no la del último partido a
-  // secas: muchos equipos rotan entre torneos (ej. plantel alternativo en
-  // Copa Chile), y tomar esa convocatoria para un partido de liga dejaba
-  // afuera a todos los titulares habituales de liga. Si todavía no hay
-  // partidos cargados de esa competencia, se usa el último partido.
-  const mismaCompetencia = (m: Match) =>
-    !!competenciaProxima && m.competencia?.trim().toLowerCase() === competenciaProxima.trim().toLowerCase();
-  const ultimoConvocatoria =
-    recent.find((m) => convocatoriaCargada(m) && mismaCompetencia(m)) || recent.find(convocatoriaCargada);
-  const excluidosPorNoCitado: Player[] = [];
-  const noCitadoIds = new Set<string>();
-  if (ultimoConvocatoria) {
-    for (const p of players) {
-      if (p.baja || p.enSeleccion || fueCitado(p.id, ultimoConvocatoria)) continue;
-      const baja = ultimoConvocatoria.bajas.find((b) => b.jugadorId === p.id);
-      if (baja?.tipo === 'suspension') continue; // ya se debería haber cumplido
-      excluidosPorNoCitado.push(p);
-      noCitadoIds.add(p.id);
-    }
-  }
-
-  const available = players.filter((p) => !p.baja && !p.enSeleccion && !noCitadoIds.has(p.id));
-  const n = recent.length;
-
-  const scoreFor = (player: Player) => {
-    let score = 0;
-    recent.forEach((match, idx) => {
-      score += pesoPartido(idx, n, match, competenciaProxima) * participationFor(player, match).minutos;
-    });
-    return { player, score, posicion: playerTypicalPosition(player.id, recent) || player.posicion };
-  };
-
-  const scored = available.map(scoreFor);
-
-  // Plantel disponible para el club en general (ni de baja ni convocado a
-  // selección), sin filtrar por si fue citado al último partido: sirve tanto
-  // para rellenar posiciones sin cobertura como para forzar el cumplimiento
-  // de la regla del torneo (ver más abajo).
-  const scoredDisponibles = players.filter((p) => !p.baja && !p.enSeleccion).map(scoreFor);
-
-  const slotCounts = slotCountsForEstimate(recent, competenciaProxima);
-  const used = new Set<string>();
-  const picks: XISlotPick[] = [];
-  const sinCoberturaInicial: string[] = [];
-
-  for (const posicion of Object.keys(slotCounts)) {
-    const count = slotCounts[posicion] || 0;
-    if (count === 0) continue;
-    const candidates = scored
-      .filter((s) => s.posicion === posicion && s.score > 0 && !used.has(s.player.id))
-      .sort((a, b) => b.score - a.score);
-    for (let i = 0; i < count; i++) {
-      const candidate = candidates[i];
-      if (candidate) {
-        picks.push({ posicion, player: candidate.player, score: candidate.score });
-        used.add(candidate.player.id);
-      } else {
-        sinCoberturaInicial.push(posicion);
-      }
-    }
-  }
-
-  // Para forzar el cumplimiento de la regla del torneo se busca reemplazo en
-  // TODO el plantel disponible para el club (se descarta a quien está de
-  // baja o convocado a selección), no solo entre quienes fueron citados al
-  // último partido: un cupo obligatorio de Sub-21 se debe cubrir igual
-  // aunque el candidato natural no haya sido de la partida recientemente.
-  // Esto va ANTES de rellenar las posiciones sin cobertura porque un cambio
-  // forzado por la regla puede liberar a alguien (ej. un extranjero que
-  // sale) que resulta ser la mejor alternativa para esa posición vacía.
-  const picksConRegla = aplicarReglaTorneo(picks, scoredDisponibles, regla, players, matches);
-
-  // Una posición sin cobertura (nadie citado recientemente la tiene como su
-  // posición más habitual) no debe quedar vacía si hay alternativa: se busca
-  // en TODO el plantel disponible para el club (aunque no haya sido citado
-  // al último partido, o haya quedado libre por un cambio de la regla) a
-  // quien haya jugado esa posición alguna vez en los partidos recientes,
-  // aunque no sea la que juega más seguido, priorizando a quien más minutos
-  // recientes acumula.
+// Una posición sin cobertura (nadie citado recientemente la tiene como su
+// posición más habitual) no debe quedar vacía si hay alternativa: se busca
+// en TODO el plantel disponible para el club (aunque no haya sido citado
+// al último partido, o haya quedado libre por un cambio de la regla) a
+// quien haya jugado esa posición alguna vez en los partidos recientes,
+// aunque no sea la que juega más seguido, priorizando a quien más minutos
+// recientes acumula.
+function completarPosiciones(
+  picksConRegla: XISlotPick[],
+  sinCoberturaInicial: string[],
+  scoredDisponibles: { player: Player; score: number; posicion: string }[],
+  recent: Match[]
+): { picksFinal: XISlotPick[]; sinCobertura: string[] } {
   const sinCobertura: string[] = [];
   const picksFinal = [...picksConRegla];
   for (const posicion of sinCoberturaInicial) {
@@ -1122,6 +1051,120 @@ export function estimateNextXI(
     } else {
       sinCobertura.push(posicion);
     }
+  }
+  return { picksFinal, sinCobertura };
+}
+
+// Estimación simple (no una predicción táctica) del XI para el próximo
+// partido: para cada posición habitual, elige a quién más minutos ha sumado
+// recientemente, dando más peso a los partidos más recientes que a los
+// antiguos, y excluye a quienes están marcados como baja ahora mismo, están
+// convocados a una selección nacional (no van a estar disponibles para el
+// club) o no fueron citados al partido más reciente de esa misma competencia
+// (salvo que haya sido por una suspensión, que ya se debería haber cumplido
+// para el próximo partido).
+// Si una posición queda sin nadie que la juegue habitualmente entre los
+// citados recientes, se completa con el mejor candidato disponible que haya
+// jugado ahí alguna vez (aunque no sea citado ni su posición principal)
+// antes de darla por sin cobertura.
+export function estimateNextXI(
+  players: Player[],
+  matches: Match[],
+  regla: TorneoRegla | null = null,
+  competenciaProxima?: string
+): XIEstimate {
+  const recent = sortMatchesDesc(matches);
+  const excluidosPorBaja = players.filter((p) => p.baja);
+  const excluidosPorSeleccion = players.filter((p) => p.enSeleccion && !p.baja);
+
+  // La convocatoria que define quién "no fue citado" es la del último
+  // partido de la MISMA competencia que se viene, no la del último partido a
+  // secas: muchos equipos rotan entre torneos (ej. plantel alternativo en
+  // Copa Chile), y tomar esa convocatoria para un partido de liga dejaba
+  // afuera a todos los titulares habituales de liga. Si todavía no hay
+  // partidos cargados de esa competencia, se usa el último partido.
+  const mismaCompetencia = (m: Match) =>
+    !!competenciaProxima && m.competencia?.trim().toLowerCase() === competenciaProxima.trim().toLowerCase();
+  const ultimoConvocatoria =
+    recent.find((m) => convocatoriaCargada(m) && mismaCompetencia(m)) || recent.find(convocatoriaCargada);
+  const excluidosPorNoCitado: Player[] = [];
+  const noCitadoIds = new Set<string>();
+  if (ultimoConvocatoria) {
+    for (const p of players) {
+      if (p.baja || p.enSeleccion || fueCitado(p.id, ultimoConvocatoria)) continue;
+      const baja = ultimoConvocatoria.bajas.find((b) => b.jugadorId === p.id);
+      if (baja?.tipo === 'suspension') continue; // ya se debería haber cumplido
+      excluidosPorNoCitado.push(p);
+      noCitadoIds.add(p.id);
+    }
+  }
+
+  const available = players.filter((p) => !p.baja && !p.enSeleccion && !noCitadoIds.has(p.id));
+  const n = recent.length;
+  const slotCounts = slotCountsForEstimate(recent, competenciaProxima);
+
+  const scoreFor = (player: Player) => {
+    let score = 0;
+    recent.forEach((match, idx) => {
+      score += pesoPartido(idx, n, match, competenciaProxima) * participationFor(player, match).minutos;
+    });
+    const habitual = playerTypicalPosition(player.id, recent, slotCounts);
+    return { player, score, posicion: habitual?.posicion || player.posicion, afinidad: habitual?.afinidad ?? 1 };
+  };
+
+  const scored = available.map(scoreFor);
+
+  // Plantel disponible para el club en general (ni de baja ni convocado a
+  // selección), sin filtrar por si fue citado al último partido: sirve tanto
+  // para rellenar posiciones sin cobertura como para forzar el cumplimiento
+  // de la regla del torneo (ver más abajo).
+  const scoredDisponibles = players.filter((p) => !p.baja && !p.enSeleccion).map(scoreFor);
+
+  const used = new Set<string>();
+  const picks: XISlotPick[] = [];
+  const sinCoberturaInicial: string[] = [];
+
+  for (const posicion of Object.keys(slotCounts)) {
+    const count = slotCounts[posicion] || 0;
+    if (count === 0) continue;
+    const candidates = scored
+      .filter((s) => s.posicion === posicion && s.score > 0 && !used.has(s.player.id))
+      .sort((a, b) => b.score * b.afinidad - a.score * a.afinidad);
+    for (let i = 0; i < count; i++) {
+      const candidate = candidates[i];
+      if (candidate) {
+        picks.push({ posicion, player: candidate.player, score: candidate.score });
+        used.add(candidate.player.id);
+      } else {
+        sinCoberturaInicial.push(posicion);
+      }
+    }
+  }
+
+  // Para forzar el cumplimiento de la regla del torneo se busca reemplazo en
+  // TODO el plantel disponible para el club (se descarta a quien está de
+  // baja o convocado a selección), no solo entre quienes fueron citados al
+  // último partido: un cupo obligatorio de Sub-21 se debe cubrir igual
+  // aunque el candidato natural no haya sido de la partida recientemente.
+  // Esto va ANTES de rellenar las posiciones sin cobertura porque un cambio
+  // forzado por la regla puede liberar a alguien (ej. un extranjero que
+  // sale) que resulta ser la mejor alternativa para esa posición vacía.
+  //
+  // Como quienes rellenan esas posiciones también pueden ser Sub-21, se prueba
+  // con la menor cantidad de cambios forzados que deja el XI completo en
+  // regla, para no sacar a un titular cuando el mínimo ya se cumplía.
+  const conCambios = (maxCambiosSub21: number) =>
+    completarPosiciones(
+      aplicarReglaTorneo(picks, scoredDisponibles, regla, players, matches, maxCambiosSub21),
+      sinCoberturaInicial,
+      scoredDisponibles,
+      recent
+    );
+  const minSub21 = regla ? minSub21Efectivo(regla, players) : null;
+  let { picksFinal, sinCobertura } = conCambios(0);
+  for (let cambios = 1; minSub21 != null && cambios <= minSub21; cambios++) {
+    if (picksFinal.filter((p) => esFormativo(p.player)).length >= minSub21) break;
+    ({ picksFinal, sinCobertura } = conCambios(cambios));
   }
 
   const idsEnXI = new Set(picksFinal.map((p) => p.player.id));
