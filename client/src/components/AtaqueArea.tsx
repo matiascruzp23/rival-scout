@@ -5,6 +5,8 @@ import { RematadoresPitch, type FichaZona } from './RematadoresPitch';
 import {
   ZONAS_CORNER,
   conRematadores,
+  pateosPorJugador,
+  resumenRematadores,
   jugadorDelPateador,
   escenariosCorner,
   zonaEnEscenario,
@@ -360,60 +362,84 @@ export function RematadoresModal({
   );
 }
 
-// Tabla por jugador: zona habitual (o si se queda atrás) y alternativa.
-export function TablaRematadores({ filas, xiIds }: { filas: FilaRematador[]; xiIds?: Set<string> }) {
+// Tabla por jugador: zona habitual (o si se queda atrás), alternativa,
+// reparto por zona y cuántos córners pateó. Compacta para que entre sin
+// scroll horizontal (el % va bajo cada cantidad).
+export function TablaRematadores({ corners, players, xiIds }: { corners: CornerBP[]; players: Player[]; xiIds?: Set<string> }) {
+  const filas = resumenRematadores(conRematadores(corners), players);
+  const pateos = pateosPorJugador(corners, players);
+  // Los que patean pero no tienen registros de rematador también van.
+  const soloPatean = [...pateos.keys()]
+    .filter((id) => !filas.some((f) => f.player.id === id))
+    .map((id) => players.find((p) => p.id === id)!)
+    .filter(Boolean);
+  type Fila = { player: Player; f?: FilaRematador };
+  const todas: Fila[] = [...filas.map((f) => ({ player: f.player, f })), ...soloPatean.map((player) => ({ player }))];
+  // Primero los del XI, después el resto (cada grupo en el orden de filas).
+  const ordenadas = xiIds ? [...todas.filter((x) => xiIds.has(x.player.id)), ...todas.filter((x) => !xiIds.has(x.player.id))] : todas;
+
+  const vacio = <span className="text-slate-300">–</span>;
   const celda = (n: number, base: number, destacada: boolean) =>
     n === 0 ? (
-      <span className="text-slate-300">–</span>
+      vacio
     ) : (
       <span className={destacada ? 'font-semibold text-emerald-800' : ''}>
-        {n} <span className="text-slate-400 text-[11px]">({Math.round((n / base) * 100)}%)</span>
+        {n}
+        <span className="block text-[10px] leading-tight text-slate-400 font-normal">{Math.round((n / base) * 100)}%</span>
       </span>
     );
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-sm">
+      <table className="w-full text-sm [&_th]:px-1.5 [&_td]:px-1.5 [&_th]:align-bottom">
         <thead>
           <tr>
             <th className="text-left">Jugador</th>
-            <th>Est.</th>
-            {xiIds && <th>XI</th>}
-            <th>Córners</th>
+            <th className="text-center">Est.</th>
+            {xiIds && <th className="text-center">XI</th>}
+            <th className="text-center">Córners</th>
             <th className="text-left">Habitual</th>
             {ZONAS_CORNER.map((z) => (
-              <th key={z.codigo}>{z.nombre}</th>
+              <th key={z.codigo} className="text-center">
+                {z.nombre}
+              </th>
             ))}
-            <th>Atrás</th>
+            <th className="text-center">Atrás</th>
+            <th className="text-center border-l border-slate-200">Patea</th>
           </tr>
         </thead>
         <tbody>
-          {/* Primero los del XI, después el resto (cada grupo en el orden de filas). */}
-          {(xiIds ? [...filas.filter((f) => xiIds.has(f.player.id)), ...filas.filter((f) => !xiIds.has(f.player.id))] : filas).map((f) => (
-            <tr key={f.player.id}>
-              <td className="whitespace-nowrap">
-                {f.player.dorsal != null && <span className="text-slate-400 mr-1">{f.player.dorsal}</span>}
-                {f.player.nombre}
+          {ordenadas.map(({ player, f }) => (
+            <tr key={player.id}>
+              <td>
+                {player.dorsal != null && <span className="text-slate-400 mr-1">{player.dorsal}</span>}
+                {player.nombre}
               </td>
-              <td className="text-center whitespace-nowrap">
-                {f.player.estatura ? f.player.estatura.toFixed(2).replace('.', ',') : <span className="text-slate-300">–</span>}
-              </td>
-              {xiIds && <td className="text-center">{xiIds.has(f.player.id) ? '✓' : <span className="text-slate-300">–</span>}</td>}
-              <td className="text-center">{f.n}</td>
-              <td className="whitespace-nowrap">
-                {nombreZonaRematador(f.habitual)} ({f.pHabitual}%)
-                {f.opciones[1] && (
-                  <span className="text-slate-400 text-xs ml-1">
-                    · alt. {nombreZonaRematador(f.opciones[1].zona).toLowerCase()} ({f.opciones[1].p}%)
-                  </span>
+              <td className="text-center whitespace-nowrap">{player.estatura ? player.estatura.toFixed(2).replace('.', ',') : vacio}</td>
+              {xiIds && <td className="text-center">{xiIds.has(player.id) ? '✓' : vacio}</td>}
+              <td className="text-center">{f ? f.n : vacio}</td>
+              <td>
+                {f ? (
+                  <>
+                    <span className="whitespace-nowrap">
+                      {nombreZonaRematador(f.habitual)} ({f.pHabitual}%)
+                    </span>
+                    {f.opciones[1] && (
+                      <span className="block text-xs text-slate-400 whitespace-nowrap">
+                        alt. {nombreZonaRematador(f.opciones[1].zona).toLowerCase()} ({f.opciones[1].p}%)
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-slate-400">Solo patea</span>
                 )}
               </td>
               {ZONAS_CORNER.map((z) => (
-                <td key={z.codigo} className="text-center whitespace-nowrap">
-                  {celda(f.conteo[z.codigo], f.n, f.habitual === z.codigo)}
+                <td key={z.codigo} className="text-center">
+                  {f ? celda(f.conteo[z.codigo], f.n, f.habitual === z.codigo) : vacio}
                 </td>
               ))}
-              <td className="text-center whitespace-nowrap">{celda(f.atras, f.n, f.habitual === 'ATR')}</td>
-
+              <td className="text-center">{f ? celda(f.atras, f.n, f.habitual === 'ATR') : vacio}</td>
+              <td className="text-center border-l border-slate-100">{pateos.get(player.id) || vacio}</td>
             </tr>
           ))}
         </tbody>

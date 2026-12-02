@@ -17,7 +17,6 @@ import {
   conservarRematadores,
   cornersIncompletos,
   extraerCorners,
-  resumenRematadores,
   type CornerConPartido,
   filtrarCorners,
   minuto,
@@ -359,10 +358,7 @@ export default function BalonParadoPage() {
                       xiManual={xiManual}
                     />
                   </div>
-                  <TablaRematadores
-                    filas={resumenRematadores(conRematadores(filtrados), rival.players)}
-                    xiIds={xiIds}
-                  />
+                  <TablaRematadores corners={filtrados} players={rival.players} xiIds={xiIds} />
                 </div>
               )}
             </section>

@@ -13,7 +13,7 @@ import {
   tendenciasPerfilZona,
   type Tendencia,
 } from '../lib/balonParado';
-import { conRematadores, escenariosCorner, resumenRematadores, todosLosCorners } from '../lib/balonParado';
+import { conRematadores, escenariosCorner, todosLosCorners } from '../lib/balonParado';
 
 function ListaTendencias({ titulo, items }: { titulo: string; items: Tendencia[] }) {
   return (
@@ -260,7 +260,7 @@ export function BalonParadoInforme({
               )}
             </div>
           )}
-          <TablaRematadores filas={resumenRematadores(conRematadores(corners), players)} xiIds={xiIds} />
+          <TablaRematadores corners={corners} players={players} xiIds={xiIds} />
         </section>
       )}
     </>

@@ -376,6 +376,20 @@ export function tramoDelCorner(tramos: TramoPartido[], c: CornerBP): { indice: n
   return { indice, estimado: c.minutoJuego == null };
 }
 
+// Córners pateados por cada jugador del plantel (cruzando el pateador del
+// CSV de Sportscode por nombre).
+export function pateosPorJugador(corners: CornerBP[], players: Player[]): Map<string, number> {
+  const cache = new Map<string, Player | null>();
+  const out = new Map<string, number>();
+  for (const c of corners) {
+    if (!c.pateador) continue;
+    if (!cache.has(c.pateador)) cache.set(c.pateador, jugadorDelPateador(c.pateador, players));
+    const p = cache.get(c.pateador);
+    if (p) out.set(p.id, (out.get(p.id) ?? 0) + 1);
+  }
+  return out;
+}
+
 // Escenario de córner: quién lo patea, desde qué lado y con qué perfil. Solo
 // pateadores del plantel que estén entre los candidatos (el XI).
 export interface EscenarioCorner {
