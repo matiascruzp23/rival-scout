@@ -14,7 +14,6 @@ import {
   nombreZonaRematador,
   partidoDeArchivo,
   rematadoresPrevios,
-  resumenRematadores,
   tramoDelCorner,
   tramosPartido,
   type CornerConPartido,
@@ -380,15 +379,16 @@ export function TablaRematadores({ filas, xiIds }: { filas: FilaRematador[]; xiI
             <th>Est.</th>
             {xiIds && <th>XI</th>}
             <th>Córners</th>
+            <th className="text-left">Habitual</th>
             {ZONAS_CORNER.map((z) => (
               <th key={z.codigo}>{z.nombre}</th>
             ))}
             <th>Atrás</th>
-            <th className="text-left">Habitual</th>
           </tr>
         </thead>
         <tbody>
-          {filas.map((f) => (
+          {/* Primero los del XI, después el resto (cada grupo en el orden de filas). */}
+          {(xiIds ? [...filas.filter((f) => xiIds.has(f.player.id)), ...filas.filter((f) => !xiIds.has(f.player.id))] : filas).map((f) => (
             <tr key={f.player.id}>
               <td className="whitespace-nowrap">
                 {f.player.dorsal != null && <span className="text-slate-400 mr-1">{f.player.dorsal}</span>}
@@ -399,12 +399,6 @@ export function TablaRematadores({ filas, xiIds }: { filas: FilaRematador[]; xiI
               </td>
               {xiIds && <td className="text-center">{xiIds.has(f.player.id) ? '✓' : <span className="text-slate-300">–</span>}</td>}
               <td className="text-center">{f.n}</td>
-              {ZONAS_CORNER.map((z) => (
-                <td key={z.codigo} className="text-center whitespace-nowrap">
-                  {celda(f.conteo[z.codigo], f.n, f.habitual === z.codigo)}
-                </td>
-              ))}
-              <td className="text-center whitespace-nowrap">{celda(f.atras, f.n, f.habitual === 'ATR')}</td>
               <td className="whitespace-nowrap">
                 {nombreZonaRematador(f.habitual)} ({f.pHabitual}%)
                 {f.opciones[1] && (
@@ -413,6 +407,13 @@ export function TablaRematadores({ filas, xiIds }: { filas: FilaRematador[]; xiI
                   </span>
                 )}
               </td>
+              {ZONAS_CORNER.map((z) => (
+                <td key={z.codigo} className="text-center whitespace-nowrap">
+                  {celda(f.conteo[z.codigo], f.n, f.habitual === z.codigo)}
+                </td>
+              ))}
+              <td className="text-center whitespace-nowrap">{celda(f.atras, f.n, f.habitual === 'ATR')}</td>
+
             </tr>
           ))}
         </tbody>
@@ -444,7 +445,6 @@ export function AtaqueAreaXI({
   const idx = escenarioFijo ?? Math.min(elegido, Math.max(0, escenarios.length - 1));
   const esc = escenarios[idx];
   const cargados = conRematadores(corners);
-  const filas = resumenRematadores(cargados, players);
   // Varios escenarios con la misma cantidad de córners que el primero.
   const empate = escenarios.length > 1 && escenarios[1].n === escenarios[0].n;
 
@@ -468,7 +468,6 @@ export function AtaqueAreaXI({
     zona: l.z!.zona as ZonaCorner,
     detalle: `${Math.round((l.z!.n / l.z!.total) * 100)}%${l.z!.nivel === 'escenario' ? '' : '*'}`,
   }));
-  const fuera = filas.filter((f) => !xiIds.has(f.player.id) && f.habitual !== 'ATR' && f.n - f.atras >= 2);
   const etiqueta = (e: EscenarioCorner) =>
     `${e.pateador.nombre.trim().split(/\s+/).slice(-1)[0]} · ${e.lado === 'Izquierda' ? 'izq.' : 'der.'}${e.perfil ? ` · ${e.perfil.toLowerCase()}` : ''}`;
   const delEscenario = cargados.filter((c) => c.lado === esc.lado && c.perfil === esc.perfil).length;
@@ -511,12 +510,6 @@ export function AtaqueAreaXI({
         {quedan.length > 0 && (
           <p className="text-slate-600">
             Se quedan atrás: {quedan.map((l) => `${l.player.nombre} (${Math.round((l.z!.n / l.z!.total) * 100)}%)`).join(' · ')}
-          </p>
-        )}
-        {fuera.length > 0 && (
-          <p className="text-amber-700">
-            Atacan el área pero no están en el XI:{' '}
-            {fuera.map((f) => `${f.player.nombre} (${nombreZonaRematador(f.habitual).toLowerCase()}, ${f.n - f.atras} córners)`).join(' · ')}
           </p>
         )}
         {sinRegistro.length > 0 && <p className="text-slate-500">Del XI sin registros: {sinRegistro.map((l) => l.player.nombre).join(' · ')}</p>}
