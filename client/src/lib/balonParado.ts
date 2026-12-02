@@ -10,6 +10,7 @@
 //     es según el equipo que ataca (mirando al arco rival).
 
 import type { BalonParadoArchivo, BalonParadoData, CornerBP, LadoCorner, Match, PerfilCorner, Player, RematadorCorner, ZonaCorner, ZonaRematador } from '../types';
+import { positionDef } from './positions';
 
 export const ZONAS_CORNER: { codigo: ZonaCorner; nombre: string }[] = [
   { codigo: 'C', nombre: 'Corto' },
@@ -425,6 +426,7 @@ export interface ZonaEscenario {
   n: number; // veces en esa opción
   total: number; // córners con registro del jugador en el nivel usado
   nivel: 'escenario' | 'perfil' | 'todos';
+  atras: number; // veces que se quedó atrás en ese mismo nivel
 }
 
 export function zonaEnEscenario(corners: CornerBP[], playerId: string, lado: LadoCorner, perfil: PerfilCorner | ''): ZonaEscenario | null {
@@ -443,7 +445,32 @@ export function zonaEnEscenario(corners: CornerBP[], playerId: string, lado: Lad
   // Empate: primero la zona (en orden C → R) antes que Atrás.
   const orden = [...ZONAS_CORNER.map((z) => z.codigo), 'ATR'] as ZonaRematador[];
   const [zona, n] = [...conteo].sort((a, b) => b[1] - a[1] || orden.indexOf(a[0]) - orden.indexOf(b[0]))[0];
-  return { zona, n, total: usados.length, nivel };
+  return { zona, n, total: usados.length, nivel, atras: conteo.get('ATR') ?? 0 };
+}
+
+// Cuántos jugadores de campo (sin arquero ni pateador) deja atrás el rival
+// normalmente: mediana por córner. Solo cuenta los córners con alguien
+// marcado en Atrás (los cargados antes de existir la opción no lo tienen).
+// Usa los córners de ese lado y perfil si hay al menos 2; si no, todos.
+export function atrasHabituales(
+  corners: CornerBP[],
+  players: Player[],
+  lado: LadoCorner,
+  perfil: PerfilCorner | '',
+): { k: number; mediana: number; n: number; nivel: 'escenario' | 'todos' } | null {
+  const arqueros = new Set(players.filter((p) => positionDef(p.posicion)?.group === 'POR').map((p) => p.id));
+  const conAtras = corners.filter((c) => c.rematadores?.some((r) => r.zona === 'ATR'));
+  const delEscenario = conAtras.filter((c) => c.lado === lado && c.perfil === perfil);
+  const [nivel, usados] = delEscenario.length >= 2 ? (['escenario', delEscenario] as const) : (['todos', conAtras] as const);
+  if (usados.length === 0) return null;
+  const cuentas = usados
+    .map((c) => c.rematadores!.filter((r) => r.zona === 'ATR' && !arqueros.has(r.playerId)).length)
+    .sort((a, b) => a - b);
+  const m = cuentas.length;
+  const mediana = m % 2 ? cuentas[(m - 1) / 2] : (cuentas[m / 2 - 1] + cuentas[m / 2]) / 2;
+  // Con mediana x,5 se redondea hacia arriba: mejor sobrar uno atrás que
+  // dibujar a todos arriba.
+  return { k: Math.round(mediana), mediana, n: m, nivel };
 }
 
 // Rematadores del córner cargado más cercano hacia atrás (primero en el mismo

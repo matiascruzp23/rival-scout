@@ -10,6 +10,7 @@ import {
   jugadorDelPateador,
   escenariosCorner,
   zonaEnEscenario,
+  atrasHabituales,
   type EscenarioCorner,
   minuto,
   nombreZona,
@@ -485,8 +486,23 @@ export function AtaqueAreaXI({
 
   const xi = players.filter((p) => xiIds.has(p.id) && p.id !== esc.pateador.id && !esArquero(p));
   const lugares = xi.map((p) => ({ player: p, z: zonaEnEscenario(cargados, p.id, esc.lado, esc.perfil) }));
-  const suben = lugares.filter((l) => l.z && l.z.zona !== 'ATR');
-  const quedan = lugares.filter((l) => l.z?.zona === 'ATR');
+  // Cada jugador va a su zona más frecuente, pero eso por separado puede
+  // dejar a todos arriba. Si el rival suele dejar k jugadores de campo
+  // atrás, se completan con los del XI que más veces se quedaron atrás.
+  const habitual = atrasHabituales(cargados, players, esc.lado, esc.perfil);
+  const porMinimo = new Set<string>();
+  const faltan = (habitual?.k ?? 0) - lugares.filter((l) => l.z?.zona === 'ATR').length;
+  if (faltan > 0) {
+    lugares
+      .filter((l) => l.z && l.z.zona !== 'ATR' && l.z.atras > 0)
+      .sort((a, b) => b.z!.atras / b.z!.total - a.z!.atras / a.z!.total || b.z!.atras - a.z!.atras)
+      .slice(0, faltan)
+      .forEach((l) => porMinimo.add(l.player.id));
+  }
+  const vaAtras = (l: (typeof lugares)[number]) => l.z?.zona === 'ATR' || porMinimo.has(l.player.id);
+  const suben = lugares.filter((l) => l.z && !vaAtras(l));
+  const quedan = lugares.filter(vaAtras);
+  const faltanSinCandidato = Math.max(0, faltan - porMinimo.size);
   const sinRegistro = lugares.filter((l) => !l.z);
   const general = suben.some((l) => l.z!.nivel !== 'escenario');
   const fichas: FichaZona[] = suben.map((l) => ({
@@ -535,7 +551,15 @@ export function AtaqueAreaXI({
         )}
         {quedan.length > 0 && (
           <p className="text-slate-600">
-            Se quedan atrás: {quedan.map((l) => `${l.player.nombre} (${Math.round((l.z!.n / l.z!.total) * 100)}%)`).join(' · ')}
+            Se quedan atrás: {quedan.map((l) => `${l.player.nombre} (${Math.round((l.z!.atras / l.z!.total) * 100)}%${porMinimo.has(l.player.id) ? '†' : ''})`).join(' · ')}
+          </p>
+        )}
+        {habitual && (
+          <p className="text-slate-500">
+            El rival deja {habitual.mediana !== habitual.k ? `entre ${habitual.k - 1} y ${habitual.k} jugadores (se usa ${habitual.k})` : habitual.k === 1 ? '1 jugador' : `${habitual.k} jugadores`} de campo atrás (mediana de {habitual.n} córners
+            {habitual.nivel === 'escenario' ? ' de este lado y perfil' : ''}, sin arquero ni pateador).
+            {porMinimo.size > 0 && ' † Su zona más frecuente es otra, pero es quien más veces se queda atrás del XI y completa ese mínimo.'}
+            {faltanSinCandidato > 0 && ` Faltan ${faltanSinCandidato}: nadie más del XI tiene registros quedándose atrás.`}
           </p>
         )}
         {sinRegistro.length > 0 && <p className="text-slate-500">Del XI sin registros: {sinRegistro.map((l) => l.player.nombre).join(' · ')}</p>}
