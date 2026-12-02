@@ -14,7 +14,7 @@ const CHICA = { x: (W - 18.32) / 2, w: 18.32, h: 5.5 };
 const ARCO = { x: (W - 7.32) / 2, w: 7.32 };
 const PENAL_Y = FONDO + 11;
 
-const ZONAS_IZQ: Record<ZonaCorner, { x: number; y: number; w: number; h: number }> = {
+export const ZONAS_IZQ: Record<ZonaCorner, { x: number; y: number; w: number; h: number }> = {
   C: { x: 2.6, y: 5.4, w: 9.6, h: 9 },
   '1P': { x: 14.5, y: 3.6, w: 11.6, h: 7 },
   ACH: { x: 26.9, y: 3.6, w: 14.2, h: 7 },
@@ -23,7 +23,7 @@ const ZONAS_IZQ: Record<ZonaCorner, { x: number; y: number; w: number; h: number
   R: { x: 20, y: 19, w: 28, h: 8.6 },
 };
 
-function rectZona(zona: ZonaCorner, lado: LadoCorner | '') {
+export function rectZona(zona: ZonaCorner, lado: LadoCorner | '') {
   const r = ZONAS_IZQ[zona];
   return lado === 'Derecha' ? { ...r, x: W - r.x - r.w } : r;
 }

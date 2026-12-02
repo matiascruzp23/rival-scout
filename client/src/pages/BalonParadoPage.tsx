@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import type { RivalContext } from "./RivalLayout";
-import type { BalonParadoData, LadoCorner, PerfilCorner } from "../types";
+import type { BalonParadoData, LadoCorner, PerfilCorner, RematadorCorner } from "../types";
+import { estimateNextXI, findReglaTorneo } from "../lib/stats";
+import { AtaqueAreaXI, RematadoresModal, TablaRematadores, type ExtraGuardado } from "../components/AtaqueArea";
 import { api } from "../api";
 import { useIsViewer } from "../lib/authContext";
 import { CornerZonesPitch } from "../components/CornerZonesPitch";
@@ -11,8 +13,12 @@ import {
   TendenciasCorners,
 } from "../components/BalonParado";
 import {
+  conRematadores,
+  conservarRematadores,
   cornersIncompletos,
   extraerCorners,
+  resumenRematadores,
+  type CornerConPartido,
   filtrarCorners,
   minuto,
   nombreZona,
@@ -74,6 +80,17 @@ export default function BalonParadoPage() {
   // Pie de cada pateador con todos sus córners (no solo los del filtro).
   const pies = useMemo(() => piesPateadores(corners, rival.players), [corners, rival.players]);
   const listaPat = useMemo(() => listaPateadores(corners), [corners]);
+  // XI que se muestra en Dashboard e Informe: el ajustado a mano si existe,
+  // si no el estimado.
+  const xiIds = useMemo(() => {
+    const manual = (rival.xiManual ?? []).filter((e) => rival.players.some((p) => p.id === e.playerId));
+    if (manual.length) return new Set(manual.map((e) => e.playerId));
+    const regla = findReglaTorneo(rival.reglasTorneo, rival.proximoPartido?.competicion);
+    const est = estimateNextXI(rival.players, rival.matches, regla, rival.proximoPartido?.competicion);
+    return new Set(est.picks.map((p) => p.player.id));
+  }, [rival]);
+  const xiManual = !!rival.xiManual?.length;
+  const [editando, setEditando] = useState<number | null>(null);
   const filtrados = useMemo(
     () => filtrarCorners(corners, { lado, perfil, pateador }),
     [corners, lado, perfil, pateador],
@@ -117,11 +134,32 @@ export default function BalonParadoPage() {
         )
         .map((a) => [a.partido, a]),
     );
-    for (const a of nuevos) porPartido.set(a.partido, a);
+    for (const a of nuevos) porPartido.set(a.partido, conservarRematadores(a, porPartido.get(a.partido)));
     const archivos = [...porPartido.values()].sort((a, b) =>
       a.partido.localeCompare(b.partido, "es", { numeric: true }),
     );
     await guardar({ archivos });
+  }
+
+  async function guardarRematadores(c: CornerConPartido, rematadores: RematadorCorner[], extra: ExtraGuardado) {
+    const archivos = (data?.archivos ?? []).map((a, ai) =>
+      ai !== c.archivo
+        ? a
+        : {
+            ...a,
+            matchId: extra.matchId ?? a.matchId,
+            corners: a.corners.map((x, ci) =>
+              ci !== c.indice
+                ? x
+                : { ...x, rematadores: rematadores.length ? rematadores : undefined, minutoJuego: extra.minutoJuego },
+            ),
+          },
+    );
+    const next = { archivos };
+    setData(next);
+    // A diferencia de guardar(), un error se informa en el editor.
+    await api.rivals.update(rival.id, { balonParado: next });
+    reload();
   }
 
   function quitar(partido: string) {
@@ -157,8 +195,19 @@ export default function BalonParadoPage() {
   return (
     <>
       <div className="print-only">
-        <BalonParadoInforme data={data} rivalNombre={rival.nombre} players={rival.players} />
+        <BalonParadoInforme data={data} rivalNombre={rival.nombre} players={rival.players} xiIds={xiIds} xiManual={xiManual} />
       </div>
+      {editando !== null && corners[editando] && (
+        <RematadoresModal
+          corners={corners}
+          archivos={data?.archivos ?? []}
+          matches={rival.matches}
+          inicial={editando}
+          players={rival.players}
+          onGuardar={guardarRematadores}
+          onClose={() => setEditando(null)}
+        />
+      )}
       <div className="space-y-6 no-print">
         {incompletos.length > 0 && (
           <section className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
@@ -272,6 +321,53 @@ export default function BalonParadoPage() {
             </section>
 
             <section className="card p-4">
+              <div className="flex items-start justify-between gap-3 mb-3">
+                <div>
+                  <h3 className="font-semibold text-slate-800">Ataque al área</h3>
+                  <p className="text-xs text-slate-500">
+                    Quién ataca el área y a qué zona · rematadores cargados en{" "}
+                    {conRematadores(corners).length} de {corners.length} córners
+                    {(lado || perfil || pateador) && " · con los filtros de arriba"}
+                  </p>
+                </div>
+                {!isViewer && (
+                  <button
+                    type="button"
+                    className="btn-secondary whitespace-nowrap"
+                    onClick={() => {
+                      const sin = corners.findIndex((c) => !c.rematadores?.length);
+                      setEditando(sin === -1 ? 0 : sin);
+                    }}
+                  >
+                    Cargar rematadores
+                  </button>
+                )}
+              </div>
+              {conRematadores(filtrados).length === 0 ? (
+                <p className="text-sm text-slate-400">
+                  {conRematadores(corners).length === 0
+                    ? "Todavía no hay rematadores cargados."
+                    : "Ningún córner de la vista tiene rematadores cargados."}
+                </p>
+              ) : (
+                <div className="space-y-5">
+                  <div className="max-w-4xl mx-auto">
+                    <AtaqueAreaXI
+                      corners={filtrados}
+                      players={rival.players}
+                      xiIds={xiIds}
+                      xiManual={xiManual}
+                    />
+                  </div>
+                  <TablaRematadores
+                    filas={resumenRematadores(conRematadores(filtrados), rival.players)}
+                    xiIds={xiIds}
+                  />
+                </div>
+              )}
+            </section>
+
+            <section className="card p-4">
               <details>
                 <summary className="cursor-pointer text-sm font-semibold text-slate-800">
                   Detalle de córners ({filtrados.length})
@@ -286,6 +382,7 @@ export default function BalonParadoPage() {
                       <th className="text-left">Perfil</th>
                       <th className="text-left">Zona</th>
                       <th className="text-left">Marcador</th>
+                      <th className="text-left">Rematadores</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -306,6 +403,19 @@ export default function BalonParadoPage() {
                           )}
                         </td>
                         <td>{c.resultado || "–"}</td>
+                        <td>
+                          {!isViewer ? (
+                            <button
+                              type="button"
+                              className="text-emerald-700 hover:underline"
+                              onClick={() => setEditando(corners.indexOf(c))}
+                            >
+                              {c.rematadores?.length ? `${c.rematadores.length} · editar` : "cargar"}
+                            </button>
+                          ) : (
+                            c.rematadores?.length || "–"
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

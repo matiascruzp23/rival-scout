@@ -609,7 +609,12 @@ export default function InformePage() {
         </>
       )}
 
-      <BalonParadoInforme data={rival.balonParado} players={rival.players} />
+      <BalonParadoInforme
+        data={rival.balonParado}
+        players={rival.players}
+        xiIds={new Set(xi.picks.map((p) => p.player.id))}
+        xiManual={xi.manual}
+      />
 
       {leagueStats && rival.codigoLdp && (
         <section className="informe-section informe-page mb-6">

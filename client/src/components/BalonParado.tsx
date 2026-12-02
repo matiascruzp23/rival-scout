@@ -1,5 +1,6 @@
 import type { BalonParadoData, CornerBP, Player, ZonaCorner } from '../types';
 import { CornerZonesPitch } from './CornerZonesPitch';
+import { AtaqueAreaXI, TablaRematadores } from './AtaqueArea';
 import {
   ZONAS_CORNER,
   filtrarCorners,
@@ -12,7 +13,7 @@ import {
   tendenciasPerfilZona,
   type Tendencia,
 } from '../lib/balonParado';
-import { todosLosCorners } from '../lib/balonParado';
+import { conRematadores, escenariosCorner, resumenRematadores, todosLosCorners } from '../lib/balonParado';
 
 function ListaTendencias({ titulo, items }: { titulo: string; items: Tendencia[] }) {
   return (
@@ -162,10 +163,15 @@ export function BalonParadoInforme({
   data,
   rivalNombre,
   players,
+  xiIds,
+  xiManual,
 }: {
   data: BalonParadoData | null | undefined;
   rivalNombre?: string;
   players: Player[];
+  // XI mostrado (estimado o ajustado), para la página de ataque al área.
+  xiIds?: Set<string>;
+  xiManual?: boolean;
 }) {
   const corners = todosLosCorners(data);
   if (corners.length === 0) return null;
@@ -236,6 +242,25 @@ export function BalonParadoInforme({
               );
             })}
           </div>
+        </section>
+      )}
+      {conRematadores(corners).length > 0 && (
+        <section className="informe-section informe-page card p-4 mb-6">
+          <h3 className="font-semibold text-slate-800 mb-1">
+            Balón parado · Ataque al área{rivalNombre ? ` · ${rivalNombre}` : ''}
+          </h3>
+          <p className="text-xs text-slate-500 mb-3">
+            Rematadores cargados en {conRematadores(corners).length} de {corners.length} córners
+          </p>
+          {xiIds && (
+            <div className="grid grid-cols-2 gap-5 items-start mb-4">
+              <AtaqueAreaXI corners={corners} players={players} xiIds={xiIds} xiManual={xiManual} escenarioFijo={0} />
+              {escenariosCorner(corners, players, xiIds).length > 1 && (
+                <AtaqueAreaXI corners={corners} players={players} xiIds={xiIds} xiManual={xiManual} escenarioFijo={1} />
+              )}
+            </div>
+          )}
+          <TablaRematadores filas={resumenRematadores(conRematadores(corners), players)} xiIds={xiIds} />
         </section>
       )}
     </>

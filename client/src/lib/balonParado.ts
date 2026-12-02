@@ -9,7 +9,7 @@
 //   - Flags: lado de lanzamiento y perfil (ej. "Izquierda, Cerrado"). El lado
 //     es según el equipo que ataca (mirando al arco rival).
 
-import type { BalonParadoArchivo, BalonParadoData, CornerBP, LadoCorner, PerfilCorner, Player, ZonaCorner } from '../types';
+import type { BalonParadoArchivo, BalonParadoData, CornerBP, LadoCorner, Match, PerfilCorner, Player, RematadorCorner, ZonaCorner, ZonaRematador } from '../types';
 
 export const ZONAS_CORNER: { codigo: ZonaCorner; nombre: string }[] = [
   { codigo: 'C', nombre: 'Corto' },
@@ -184,10 +184,262 @@ export function extraerCorners(text: string, nombreArchivo: string): LecturaCsv 
 
 export interface CornerConPartido extends CornerBP {
   partido: string;
+  // Posición en data.archivos[archivo].corners[indice], para editarlo.
+  archivo: number;
+  indice: number;
 }
 
 export function todosLosCorners(data: BalonParadoData | null | undefined): CornerConPartido[] {
-  return (data?.archivos ?? []).flatMap((a) => a.corners.map((c) => ({ ...c, partido: a.partido })));
+  return (data?.archivos ?? []).flatMap((a, archivo) =>
+    a.corners.map((c, indice) => ({ ...c, partido: a.partido, archivo, indice })),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Ataque al área: quién ataca y a qué zona en cada córner.
+
+// Al volver a cargar el CSV de un partido se conservan los rematadores ya
+// cargados: cada córner se reconoce por su tiempo o, si el CSV no trae
+// tiempos (planilla de varios partidos), por su orden dentro del partido.
+export function conservarRematadores(nuevo: BalonParadoArchivo, viejo: BalonParadoArchivo | undefined): BalonParadoArchivo {
+  if (!viejo) return nuevo;
+  if (!viejo.corners.some((c) => c.rematadores?.length)) return viejo.matchId ? { ...nuevo, matchId: viejo.matchId } : nuevo;
+  const conTiempo = nuevo.corners.every((c) => c.inicio > 0) && viejo.corners.every((c) => c.inicio > 0);
+  return {
+    ...nuevo,
+    corners: nuevo.corners.map((c, i) => {
+      const previo = conTiempo ? viejo.corners.find((v) => Math.abs(v.inicio - c.inicio) < 0.5) : viejo.corners[i];
+      return previo?.rematadores?.length ? { ...c, rematadores: previo.rematadores, minutoJuego: previo.minutoJuego } : c;
+    }),
+    matchId: nuevo.matchId ?? viejo.matchId,
+  };
+}
+
+export function nombreZonaRematador(z: ZonaRematador): string {
+  return z === 'ATR' ? 'Atrás' : nombreZona(z);
+}
+
+export function conRematadores<T extends CornerBP>(corners: T[]): T[] {
+  return corners.filter((c) => c.rematadores?.length);
+}
+
+export interface FilaRematador {
+  player: Player;
+  // Córners con rematadores cargados en que aparece (atacando o atrás): base
+  // de los %.
+  n: number;
+  conteo: ConteoZonas;
+  atras: number;
+  // Lo más frecuente, contando "Atrás" como una opción más.
+  habitual: ZonaRematador;
+  pHabitual: number;
+  // Zona a la que más ataca (sin contar Atrás); null si nunca sube.
+  zonaFrecuente: ZonaCorner | null;
+  pFrecuente: number;
+  // Opciones ordenadas de más a menos frecuente (solo las usadas).
+  opciones: { zona: ZonaRematador; n: number; p: number }[];
+}
+
+// Por jugador: a qué zonas atacó (o si se quedó atrás) en los córners con
+// rematadores cargados. Los que ya no están en el plantel se omiten.
+export function resumenRematadores(corners: CornerBP[], players: Player[]): FilaRematador[] {
+  const porId = new Map(players.map((p) => [p.id, p]));
+  const acc = new Map<string, Record<ZonaRematador, number>>();
+  for (const c of corners) {
+    for (const r of c.rematadores ?? []) {
+      if (!porId.has(r.playerId)) continue;
+      const conteo =
+        acc.get(r.playerId) ?? (Object.fromEntries([...ZONAS_CORNER.map((z) => z.codigo), 'ATR'].map((z) => [z, 0])) as Record<ZonaRematador, number>);
+      conteo[r.zona]++;
+      acc.set(r.playerId, conteo);
+    }
+  }
+  return [...acc]
+    .map(([id, todos]) => {
+      const n = Object.values(todos).reduce((x, y) => x + y, 0);
+      const opciones = ([...ZONAS_CORNER.map((z) => z.codigo), 'ATR'] as ZonaRematador[])
+        .map((zona) => ({ zona, n: todos[zona], p: pct(todos[zona], n) }))
+        .filter((o) => o.n > 0)
+        .sort((x, y) => y.n - x.n);
+      const ataque = opciones.filter((o) => o.zona !== 'ATR');
+      const { ATR: atras, ...conteo } = todos;
+      return {
+        player: porId.get(id)!,
+        n,
+        conteo: conteo as ConteoZonas,
+        atras,
+        habitual: opciones[0].zona,
+        pHabitual: opciones[0].p,
+        zonaFrecuente: (ataque[0]?.zona as ZonaCorner) ?? null,
+        pFrecuente: ataque[0]?.p ?? 0,
+        opciones,
+      };
+    })
+    .sort((x, y) => Number(x.habitual === 'ATR') - Number(y.habitual === 'ATR') || y.n - x.n || x.player.nombre.localeCompare(y.player.nombre, 'es'));
+}
+
+// ---------------------------------------------------------------------------
+// Cruce con los partidos cargados: quiénes estaban en cancha en cada córner.
+
+// Abreviaturas con que suele aparecer un equipo en el Timeline de Sportscode
+// ("U. la Calera" → ULC, "Everton" → EVE, "O'Higgins" → OHI).
+function codigosEquipo(nombre: string): Set<string> {
+  const palabras = norm(nombre).replace(/['’`]/g, '').split(/[\s.\-]+/).filter(Boolean);
+  const out = new Set<string>();
+  if (palabras.length > 1) out.add(palabras.map((w) => w[0]).join(''));
+  for (const w of palabras) if (w.length >= 3) out.add(w.slice(0, 3));
+  if (palabras.length > 1) out.add(palabras[0][0] + palabras[palabras.length - 1].slice(0, 2));
+  return out;
+}
+
+// Partido cargado al que corresponde un CSV de córners: el elegido a mano, el
+// que tiene un CSV de Sportscode con el mismo Timeline, o si no el que mejor
+// calza por rival + fecha/ronda + competencia (solo si no hay empate).
+export function partidoDeArchivo(a: BalonParadoArchivo, matches: Match[]): Match | null {
+  if (a.matchId) return matches.find((m) => m.id === a.matchId) ?? null;
+  const exacto = matches.find((m) => m.csv?.rows?.some((r) => r['Timeline'] === a.partido));
+  if (exacto) return exacto;
+
+  const texto = norm(a.partido);
+  const tokens = new Set(texto.split(/[\s.]+/).filter(Boolean));
+  const fecha = texto.match(/(?:^|\s)f\s?(\d+)/)?.[1];
+  const ronda = texto.match(/(\d+)\s*°/)?.[1];
+  const ida = /\bida\b/.test(texto);
+  const vuelta = /\bvuelta\b/.test(texto);
+  const copaChile = /c\.?\s?ch\b/.test(texto);
+  const copaLiga = /\bcdl\b/.test(texto);
+
+  const puntajes = matches.map((m) => {
+    if (![...codigosEquipo(m.oponente)].some((c) => tokens.has(c))) return { m, p: -1 };
+    const jornada = norm(m.jornada || '');
+    const comp = norm(m.competencia || '');
+    let p = 2;
+    if (fecha) p += jornada.match(/fecha\s*(\d+)/)?.[1] === fecha ? 3 : -3;
+    if (ronda) p += jornada.match(/(\d+)\s*°/)?.[1] === ronda ? 2 : -2;
+    if (ida || vuelta) p += /\bida\b/.test(jornada) === ida && /\bvuelta\b/.test(jornada) === vuelta ? 1 : -2;
+    if (copaChile) p += comp.includes('copa chile') ? 1 : -1;
+    if (copaLiga) p += comp.includes('copa de la liga') ? 1 : -1;
+    return { m, p };
+  });
+  const validos = puntajes.filter((x) => x.p > 0).sort((x, y) => y.p - x.p);
+  if (validos.length === 0 || (validos[1] && validos[1].p === validos[0].p)) return null;
+  return validos[0].m;
+}
+
+export interface TramoPartido {
+  desde: number; // minuto de juego
+  hasta: number | null; // null = hasta el final
+  enCancha: string[]; // playerIds
+  // Lo que cambió al empezar este tramo (ej. "entra Pons por Pratto").
+  cambios: string[];
+}
+
+// Tramos del partido entre cambios y expulsiones, con los 11 (o menos) en
+// cancha en cada uno.
+export function tramosPartido(m: Match, players: Player[]): TramoPartido[] {
+  const nombre = (id: string) => {
+    const p = players.find((x) => x.id === id);
+    return p ? p.nombre.trim().split(/\s+/).slice(-1)[0] : '¿?';
+  };
+  const minutos = [
+    ...new Set([...m.substitutions.map((s) => s.minuto), ...m.events.filter((e) => e.tipo === 'roja' && e.jugadorId).map((e) => e.minuto)]),
+  ].sort((a, b) => a - b);
+  let enCancha = m.lineup.map((l) => l.playerId);
+  const tramos: TramoPartido[] = [{ desde: 0, hasta: minutos[0] ?? null, enCancha, cambios: [] }];
+  minutos.forEach((min, i) => {
+    const cambios: string[] = [];
+    enCancha = [...enCancha];
+    for (const s of m.substitutions.filter((x) => x.minuto === min)) {
+      enCancha = enCancha.filter((id) => id !== s.jugadorSaleId);
+      if (s.jugadorEntraId) enCancha.push(s.jugadorEntraId);
+      cambios.push(`entra ${nombre(s.jugadorEntraId)} por ${nombre(s.jugadorSaleId)}`);
+    }
+    for (const e of m.events.filter((x) => x.minuto === min && x.tipo === 'roja' && x.jugadorId)) {
+      enCancha = enCancha.filter((id) => id !== e.jugadorId);
+      cambios.push(`expulsado ${nombre(e.jugadorId!)}`);
+    }
+    tramos.push({ desde: min, hasta: minutos[i + 1] ?? null, enCancha, cambios });
+  });
+  return tramos;
+}
+
+// Tramo en que ocurrió el córner: el elegido al cargarlo o, si no, el que
+// corresponde al minuto del video (aproximado: el video no siempre parte en
+// el pitazo inicial y puede incluir el entretiempo).
+export function tramoDelCorner(tramos: TramoPartido[], c: CornerBP): { indice: number; estimado: boolean } {
+  const minuto = c.minutoJuego ?? (c.inicio > 0 ? c.inicio / 60 : null);
+  if (minuto == null) return { indice: 0, estimado: true };
+  let indice = 0;
+  tramos.forEach((t, i) => {
+    if (minuto >= t.desde) indice = i;
+  });
+  return { indice, estimado: c.minutoJuego == null };
+}
+
+// Escenario de córner: quién lo patea, desde qué lado y con qué perfil. Solo
+// pateadores del plantel que estén entre los candidatos (el XI).
+export interface EscenarioCorner {
+  pateador: Player;
+  lado: LadoCorner;
+  perfil: PerfilCorner | '';
+  n: number;
+  p: number; // % sobre todos los córners con lado
+}
+
+export function escenariosCorner(corners: CornerBP[], players: Player[], candidatos: Set<string>): EscenarioCorner[] {
+  const conLado = corners.filter((c) => c.lado);
+  const cache = new Map<string, Player | null>();
+  const acc = new Map<string, EscenarioCorner>();
+  for (const c of conLado) {
+    if (!c.pateador) continue;
+    if (!cache.has(c.pateador)) cache.set(c.pateador, jugadorDelPateador(c.pateador, players));
+    const pl = cache.get(c.pateador);
+    if (!pl || !candidatos.has(pl.id)) continue;
+    const k = `${pl.id}|${c.lado}|${c.perfil}`;
+    const e = acc.get(k) ?? { pateador: pl, lado: c.lado as LadoCorner, perfil: c.perfil, n: 0, p: 0 };
+    e.n++;
+    acc.set(k, e);
+  }
+  return [...acc.values()].map((e) => ({ ...e, p: pct(e.n, conLado.length) })).sort((a, b) => b.n - a.n);
+}
+
+// Qué hace un jugador en un escenario: su opción más frecuente (zona o
+// atrás) en los córners con rematadores de ese lado y perfil; si ahí tiene
+// menos de 2 registros, en los del mismo perfil; si no, en todos.
+export interface ZonaEscenario {
+  zona: ZonaRematador;
+  n: number; // veces en esa opción
+  total: number; // córners con registro del jugador en el nivel usado
+  nivel: 'escenario' | 'perfil' | 'todos';
+}
+
+export function zonaEnEscenario(corners: CornerBP[], playerId: string, lado: LadoCorner, perfil: PerfilCorner | ''): ZonaEscenario | null {
+  const registros = corners.flatMap((c) =>
+    (c.rematadores ?? []).filter((r) => r.playerId === playerId).map((r) => ({ c, zona: r.zona })),
+  );
+  const niveles: [ZonaEscenario['nivel'], typeof registros][] = [
+    ['escenario', registros.filter((r) => r.c.lado === lado && r.c.perfil === perfil)],
+    ['perfil', registros.filter((r) => r.c.perfil === perfil)],
+    ['todos', registros],
+  ];
+  const [nivel, usados] = niveles.find(([, rs]) => rs.length >= 2) ?? niveles.find(([, rs]) => rs.length > 0) ?? ['todos', []];
+  if (usados.length === 0) return null;
+  const conteo = new Map<ZonaRematador, number>();
+  for (const r of usados) conteo.set(r.zona, (conteo.get(r.zona) ?? 0) + 1);
+  // Empate: primero la zona (en orden C → R) antes que Atrás.
+  const orden = [...ZONAS_CORNER.map((z) => z.codigo), 'ATR'] as ZonaRematador[];
+  const [zona, n] = [...conteo].sort((a, b) => b[1] - a[1] || orden.indexOf(a[0]) - orden.indexOf(b[0]))[0];
+  return { zona, n, total: usados.length, nivel };
+}
+
+// Rematadores del córner cargado más cercano hacia atrás (primero en el mismo
+// partido), para partir de esa base: los equipos repiten sus rutinas.
+export function rematadoresPrevios(corners: CornerConPartido[], i: number): { rematadores: RematadorCorner[]; desde: CornerConPartido } | null {
+  const actual = corners[i];
+  const atras = corners.slice(0, i).reverse();
+  const desde =
+    atras.find((c) => c.partido === actual.partido && c.rematadores?.length) ?? atras.find((c) => c.rematadores?.length);
+  return desde ? { rematadores: desde.rematadores!, desde } : null;
 }
 
 // Inicio 0 = el CSV no trae el tiempo (planilla de varios partidos).

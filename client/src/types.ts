@@ -346,6 +346,20 @@ export interface CornerBP {
   lado: LadoCorner | '';
   perfil: PerfilCorner | '';
   resultado: string;
+  // Jugadores que atacaron el área y a qué zona (se cargan a mano en la
+  // pestaña Balón parado). Sin definir = todavía no cargado.
+  rematadores?: RematadorCorner[];
+  // Minuto de juego desde el que rige el tramo del partido (entre cambios)
+  // elegido al cargar los rematadores: define quiénes estaban en cancha.
+  minutoJuego?: number;
+}
+
+// Zona a la que ataca el jugador, o 'ATR' si se queda atrás.
+export type ZonaRematador = ZonaCorner | 'ATR';
+
+export interface RematadorCorner {
+  playerId: string;
+  zona: ZonaRematador;
 }
 
 export interface BalonParadoArchivo {
@@ -353,6 +367,9 @@ export interface BalonParadoArchivo {
   partido: string; // Timeline del CSV (ej. "F27 ULC vs HUA")
   subidoEn: string;
   corners: CornerBP[];
+  // Partido cargado al que corresponde, elegido a mano cuando no se pudo
+  // deducir solo (ver partidoDeArchivo).
+  matchId?: string;
 }
 
 export interface BalonParadoData {
