@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { BalonParadoArchivo, CornerBP, Match, Player, RematadorCorner, ZonaCorner, ZonaRematador } from '../types';
+import type { BalonParadoArchivo, CornerBP, LadoCorner, Match, PerfilCorner, Player, RematadorCorner, ZonaCorner, ZonaRematador } from '../types';
 import { Modal } from './Modal';
 import { RematadoresPitch, type FichaZona } from './RematadoresPitch';
 import {
@@ -8,10 +8,8 @@ import {
   pateosPorJugador,
   resumenRematadores,
   jugadorDelPateador,
-  escenariosCorner,
   zonaEnEscenario,
   atrasHabituales,
-  type EscenarioCorner,
   minuto,
   nombreZona,
   nombreZonaRematador,
@@ -449,47 +447,85 @@ export function TablaRematadores({ corners, players, xiIds }: { corners: CornerB
   );
 }
 
-// Campograma con el XI (estimado o ajustado a mano) para un escenario de
-// córner (pateador + lado + perfil), empezando por el más probable. El
-// pateador va en su esquina y el resto del XI en lo que más hace en ese tipo
-// de córner (zona o atrás); con un selector se prueban las alternativas.
-export function AtaqueAreaXI({
+// Pateador (jugador del plantel) de cada córner, según el nombre de Sportscode.
+function pateadoresDe(players: Player[]) {
+  const cache = new Map<string, Player | null>();
+  return (c: CornerBP) => {
+    if (!c.pateador) return null;
+    if (!cache.has(c.pateador)) cache.set(c.pateador, jugadorDelPateador(c.pateador, players));
+    return cache.get(c.pateador) ?? null;
+  };
+}
+
+function masComun<T>(items: T[], clave: (t: T) => string): T | undefined {
+  const n = new Map<string, { t: T; n: number }>();
+  for (const t of items) {
+    const k = clave(t);
+    const e = n.get(k) ?? { t, n: 0 };
+    e.n++;
+    n.set(k, e);
+  }
+  return [...n.values()].sort((a, b) => b.n - a.n)[0]?.t;
+}
+
+const apellidoDe = (p: Player) => p.nombre.trim().split(/\s+/).slice(-1)[0];
+
+// Un campograma por perfil (abierto / cerrado). Sin filtros se usa lo más
+// común de ese perfil: el lado desde donde más se patea y el pateador del XI
+// que más lo patea. Con filtros, el lado y/o pateador elegidos.
+function PanelPerfil({
+  perfil,
   corners,
   players,
   xiIds,
   xiManual,
-  escenarioFijo,
+  lado: ladoFiltro,
+  pateadorId,
 }: {
+  perfil: PerfilCorner;
   corners: CornerBP[];
   players: Player[];
   xiIds: Set<string>;
   xiManual?: boolean;
-  // Para el Informe: muestra ese escenario sin selector.
-  escenarioFijo?: number;
+  lado: LadoCorner | '';
+  pateadorId: string;
 }) {
-  const escenarios = useMemo(() => escenariosCorner(corners, players, xiIds), [corners, players, xiIds]);
-  const [elegido, setElegido] = useState(0);
-  const idx = escenarioFijo ?? Math.min(elegido, Math.max(0, escenarios.length - 1));
-  const esc = escenarios[idx];
-  const cargados = conRematadores(corners);
-  // Varios escenarios con la misma cantidad de córners que el primero.
-  const empate = escenarios.length > 1 && escenarios[1].n === escenarios[0].n;
+  const pateadorDe = pateadoresDe(players);
+  // Córners de este perfil (con o sin rematadores) para elegir lado y pateador.
+  const delPerfil = corners.filter(
+    (c) => c.perfil === perfil && c.lado && (!pateadorId || pateadorDe(c)?.id === pateadorId),
+  );
+  const lado = ladoFiltro || (masComun(delPerfil, (c) => c.lado)?.lado as LadoCorner | undefined);
+  const delLado = delPerfil.filter((c) => c.lado === lado);
+  const pateador = pateadorId
+    ? players.find((p) => p.id === pateadorId)
+    : masComun(
+        delLado.map(pateadorDe).filter((p): p is Player => !!p && xiIds.has(p.id)),
+        (p) => p.id,
+      ) ?? masComun(delLado.map(pateadorDe).filter((p): p is Player => !!p), (p) => p.id);
+  const titulo = `${perfil}${lado ? ` · desde la ${lado.toLowerCase()}` : ''}`;
 
-  if (!esc) {
+  if (!lado || delLado.length === 0) {
     return (
-      <p className="text-sm text-amber-700">
-        Ningún pateador de estos córners está en el XI {xiManual ? 'ajustado' : 'estimado'} (o su nombre en Sportscode no coincide
-        con el plantel).
-      </p>
+      <div>
+        <p className="font-semibold text-slate-800 text-sm mb-1.5">{titulo}</p>
+        <p className="text-sm text-slate-400">
+          Sin córners {perfil.toLowerCase()}s{ladoFiltro ? ` desde la ${ladoFiltro.toLowerCase()}` : ''}
+          {pateadorId && pateador ? ` de ${pateador.nombre}` : ''}.
+        </p>
+      </div>
     );
   }
 
-  const xi = players.filter((p) => xiIds.has(p.id) && p.id !== esc.pateador.id && !esArquero(p));
-  const lugares = xi.map((p) => ({ player: p, z: zonaEnEscenario(cargados, p.id, esc.lado, esc.perfil) }));
+  // Rematadores: si se eligió pateador, solo sus córners (los equipos ajustan
+  // la rutina según quién patea); si no, todos.
+  const cargados = conRematadores(corners).filter((c) => !pateadorId || pateadorDe(c)?.id === pateadorId);
+  const xi = players.filter((p) => xiIds.has(p.id) && p.id !== pateador?.id && !esArquero(p));
+  const lugares = xi.map((p) => ({ player: p, z: zonaEnEscenario(cargados, p.id, lado, perfil) }));
   // Cada jugador va a su zona más frecuente, pero eso por separado puede
   // dejar a todos arriba. Si el rival suele dejar k jugadores de campo
   // atrás, se completan con los del XI que más veces se quedaron atrás.
-  const habitual = atrasHabituales(cargados, players, esc.lado, esc.perfil);
+  const habitual = atrasHabituales(cargados, players, lado, perfil);
   const porMinimo = new Set<string>();
   const faltan = (habitual?.k ?? 0) - lugares.filter((l) => l.z?.zona === 'ATR').length;
   if (faltan > 0) {
@@ -502,48 +538,32 @@ export function AtaqueAreaXI({
   const vaAtras = (l: (typeof lugares)[number]) => l.z?.zona === 'ATR' || porMinimo.has(l.player.id);
   const suben = lugares.filter((l) => l.z && !vaAtras(l));
   const quedan = lugares.filter(vaAtras);
-  const faltanSinCandidato = Math.max(0, faltan - porMinimo.size);
   const sinRegistro = lugares.filter((l) => !l.z);
+  const faltanSinCandidato = Math.max(0, faltan - porMinimo.size);
   const general = suben.some((l) => l.z!.nivel !== 'escenario');
   const fichas: FichaZona[] = suben.map((l) => ({
     player: l.player,
     zona: l.z!.zona as ZonaCorner,
     detalle: `${Math.round((l.z!.n / l.z!.total) * 100)}%${l.z!.nivel === 'escenario' ? '' : '*'}`,
   }));
-  const etiqueta = (e: EscenarioCorner) =>
-    `${e.pateador.nombre.trim().split(/\s+/).slice(-1)[0]} · ${e.lado === 'Izquierda' ? 'izq.' : 'der.'}${e.perfil ? ` · ${e.perfil.toLowerCase()}` : ''}`;
-  const delEscenario = cargados.filter((c) => c.lado === esc.lado && c.perfil === esc.perfil).length;
+  const conRem = cargados.filter((c) => c.lado === lado && c.perfil === perfil).length;
+  const pateadorFueraXI = pateador && !xiIds.has(pateador.id);
 
   return (
     <div>
-      {escenarioFijo == null && escenarios.length > 1 && (
-        <div className="flex flex-wrap items-center gap-1.5 mb-3">
-          <span className="text-xs text-slate-500 mr-1">Escenario:</span>
-          {escenarios.slice(0, 6).map((e, i) => (
-            <button
-              key={`${e.pateador.id}-${e.lado}-${e.perfil}`}
-              type="button"
-              onClick={() => setElegido(i)}
-              className={`px-2.5 py-1 text-xs rounded-md border ${
-                i === idx ? 'bg-emerald-700 border-emerald-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              {i === 0 && <span className="font-semibold">{empate ? 'Más probable (empate): ' : 'Más probable: '}</span>}
-              {etiqueta(e)} <span className={i === idx ? 'text-emerald-100' : 'text-slate-400'}>({e.n} · {e.p}%)</span>
-            </button>
-          ))}
-        </div>
-      )}
       <RematadoresPitch
         fichas={fichas}
-        lado={esc.lado}
-        pateadores={[{ lado: esc.lado, player: esc.pateador, detalle: esc.perfil ? esc.perfil.toLowerCase() : undefined }]}
-        titulo={`${idx === 0 ? (empate ? 'Más probable (empate)' : 'Más probable') : `Alternativa ${idx}`}: ${esc.pateador.nombre} desde la ${esc.lado.toLowerCase()}${
-          esc.perfil ? `, ${esc.perfil.toLowerCase()}` : ''
-        }`}
-        subtitulo={`${esc.n} córners (${esc.p}%) · XI ${xiManual ? 'ajustado' : 'estimado'} · ${delEscenario} con rematadores en este lado y perfil`}
+        lado={lado}
+        pateadores={pateador ? [{ lado, player: pateador }] : []}
+        titulo={titulo}
+        subtitulo={`${delLado.length} córners${pateador ? ` · patea ${apellidoDe(pateador)}` : ''} · ${conRem} con rematadores`}
       />
       <div className="mt-2 space-y-1 text-xs">
+        {pateadorFueraXI && (
+          <p className="text-amber-700">
+            {pateador!.nombre} no está en el XI {xiManual ? 'ajustado' : 'estimado'}: se dibuja igual, con el XI completo en el área.
+          </p>
+        )}
         {general && (
           <p className="text-slate-500">
             * Con menos de 2 registros en este lado y perfil: se usa lo que hace con el mismo perfil o, si tampoco hay, en general.
@@ -551,18 +571,118 @@ export function AtaqueAreaXI({
         )}
         {quedan.length > 0 && (
           <p className="text-slate-600">
-            Se quedan atrás: {quedan.map((l) => `${l.player.nombre} (${Math.round((l.z!.atras / l.z!.total) * 100)}%${porMinimo.has(l.player.id) ? '†' : ''})`).join(' · ')}
+            Se quedan atrás:{' '}
+            {quedan
+              .map((l) => `${l.player.nombre} (${Math.round((l.z!.atras / l.z!.total) * 100)}%${porMinimo.has(l.player.id) ? '†' : ''})`)
+              .join(' · ')}
           </p>
         )}
         {habitual && (
           <p className="text-slate-500">
-            El rival deja {habitual.mediana !== habitual.k ? `entre ${habitual.k - 1} y ${habitual.k} jugadores (se usa ${habitual.k})` : habitual.k === 1 ? '1 jugador' : `${habitual.k} jugadores`} de campo atrás (mediana de {habitual.n} córners
-            {habitual.nivel === 'escenario' ? ' de este lado y perfil' : ''}, sin arquero ni pateador).
+            El rival deja{' '}
+            {habitual.mediana !== habitual.k
+              ? `entre ${habitual.k - 1} y ${habitual.k} jugadores (se usa ${habitual.k})`
+              : habitual.k === 1
+                ? '1 jugador'
+                : `${habitual.k} jugadores`}{' '}
+            de campo atrás (mediana de {habitual.n} córners{habitual.nivel === 'escenario' ? ' de este lado y perfil' : ''}, sin arquero ni
+            pateador).
             {porMinimo.size > 0 && ' † Su zona más frecuente es otra, pero es quien más veces se queda atrás del XI y completa ese mínimo.'}
             {faltanSinCandidato > 0 && ` Faltan ${faltanSinCandidato}: nadie más del XI tiene registros quedándose atrás.`}
           </p>
         )}
         {sinRegistro.length > 0 && <p className="text-slate-500">Del XI sin registros: {sinRegistro.map((l) => l.player.nombre).join(' · ')}</p>}
+      </div>
+    </div>
+  );
+}
+
+// Ataque al área con el XI: dos campogramas (abierto y cerrado) con lo más
+// común, y filtros de lado y pateador para ver otra alternativa.
+export function AtaqueAreaXI({
+  corners,
+  players,
+  xiIds,
+  xiManual,
+  filtros = true,
+}: {
+  corners: CornerBP[];
+  players: Player[];
+  xiIds: Set<string>;
+  xiManual?: boolean;
+  // En el Informe se muestra solo lo más común, sin filtros.
+  filtros?: boolean;
+}) {
+  const [lado, setLado] = useState<LadoCorner | ''>('');
+  const [pateadorId, setPateadorId] = useState('');
+  const pateadores = useMemo(() => {
+    const pateadorDe = pateadoresDe(players);
+    const n = new Map<string, { player: Player; n: number }>();
+    for (const c of corners) {
+      const p = pateadorDe(c);
+      if (!p) continue;
+      const e = n.get(p.id) ?? { player: p, n: 0 };
+      e.n++;
+      n.set(p.id, e);
+    }
+    return [...n.values()].sort((a, b) => b.n - a.n);
+  }, [corners, players]);
+
+  const boton = (activo: boolean) =>
+    `px-3 py-1.5 text-sm border-l first:border-l-0 border-slate-200 ${activo ? 'bg-emerald-700 text-white' : 'text-slate-600 hover:bg-slate-50'}`;
+
+  return (
+    <div>
+      {filtros && (
+        <div className="flex flex-wrap items-center gap-3 mb-3">
+          <div className="inline-flex rounded-md border border-slate-200 bg-white overflow-hidden">
+            {(
+              [
+                ['', 'Lado más común'],
+                ['Izquierda', 'Izquierda'],
+                ['Derecha', 'Derecha'],
+              ] as const
+            ).map(([v, label]) => (
+              <button key={v} type="button" className={boton(lado === v)} onClick={() => setLado(v)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <select className="input w-auto" value={pateadorId} onChange={(e) => setPateadorId(e.target.value)}>
+            <option value="">Pateador más común del XI</option>
+            {pateadores.map(({ player, n }) => (
+              <option key={player.id} value={player.id}>
+                {player.nombre} ({n}){xiIds.has(player.id) ? '' : ' · no está en el XI'}
+              </option>
+            ))}
+          </select>
+          {(lado || pateadorId) && (
+            <button
+              type="button"
+              className="text-sm text-emerald-700 hover:underline"
+              onClick={() => {
+                setLado('');
+                setPateadorId('');
+              }}
+            >
+              Volver a lo más común
+            </button>
+          )}
+        </div>
+      )}
+      <div className="grid md:grid-cols-2 gap-5 items-start">
+        {(['Abierto', 'Cerrado'] as const).map((perfil) => (
+          <PanelPerfil
+            key={perfil}
+            perfil={perfil}
+            corners={corners}
+            players={players}
+            xiIds={xiIds}
+            xiManual={xiManual}
+            lado={lado}
+            pateadorId={pateadorId}
+          />
+        ))}
       </div>
     </div>
   );

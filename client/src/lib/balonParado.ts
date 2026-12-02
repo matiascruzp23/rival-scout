@@ -391,33 +391,6 @@ export function pateosPorJugador(corners: CornerBP[], players: Player[]): Map<st
   return out;
 }
 
-// Escenario de córner: quién lo patea, desde qué lado y con qué perfil. Solo
-// pateadores del plantel que estén entre los candidatos (el XI).
-export interface EscenarioCorner {
-  pateador: Player;
-  lado: LadoCorner;
-  perfil: PerfilCorner | '';
-  n: number;
-  p: number; // % sobre todos los córners con lado
-}
-
-export function escenariosCorner(corners: CornerBP[], players: Player[], candidatos: Set<string>): EscenarioCorner[] {
-  const conLado = corners.filter((c) => c.lado);
-  const cache = new Map<string, Player | null>();
-  const acc = new Map<string, EscenarioCorner>();
-  for (const c of conLado) {
-    if (!c.pateador) continue;
-    if (!cache.has(c.pateador)) cache.set(c.pateador, jugadorDelPateador(c.pateador, players));
-    const pl = cache.get(c.pateador);
-    if (!pl || !candidatos.has(pl.id)) continue;
-    const k = `${pl.id}|${c.lado}|${c.perfil}`;
-    const e = acc.get(k) ?? { pateador: pl, lado: c.lado as LadoCorner, perfil: c.perfil, n: 0, p: 0 };
-    e.n++;
-    acc.set(k, e);
-  }
-  return [...acc.values()].map((e) => ({ ...e, p: pct(e.n, conLado.length) })).sort((a, b) => b.n - a.n);
-}
-
 // Qué hace un jugador en un escenario: su opción más frecuente (zona o
 // atrás) en los córners con rematadores de ese lado y perfil; si ahí tiene
 // menos de 2 registros, en los del mismo perfil; si no, en todos.

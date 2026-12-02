@@ -350,9 +350,9 @@ export default function BalonParadoPage() {
                 </p>
               ) : (
                 <div className="space-y-5">
-                  <div className="max-w-4xl mx-auto">
+                  <div>
                     <AtaqueAreaXI
-                      corners={filtrados}
+                      corners={corners}
                       players={rival.players}
                       xiIds={xiIds}
                       xiManual={xiManual}

@@ -13,7 +13,7 @@ import {
   tendenciasPerfilZona,
   type Tendencia,
 } from '../lib/balonParado';
-import { conRematadores, escenariosCorner, todosLosCorners } from '../lib/balonParado';
+import { conRematadores, todosLosCorners } from '../lib/balonParado';
 
 function ListaTendencias({ titulo, items }: { titulo: string; items: Tendencia[] }) {
   return (
@@ -253,11 +253,8 @@ export function BalonParadoInforme({
             Rematadores cargados en {conRematadores(corners).length} de {corners.length} córners
           </p>
           {xiIds && (
-            <div className="grid grid-cols-2 gap-5 items-start mb-4">
-              <AtaqueAreaXI corners={corners} players={players} xiIds={xiIds} xiManual={xiManual} escenarioFijo={0} />
-              {escenariosCorner(corners, players, xiIds).length > 1 && (
-                <AtaqueAreaXI corners={corners} players={players} xiIds={xiIds} xiManual={xiManual} escenarioFijo={1} />
-              )}
+            <div className="mb-4">
+              <AtaqueAreaXI corners={corners} players={players} xiIds={xiIds} xiManual={xiManual} filtros={false} />
             </div>
           )}
           <TablaRematadores corners={corners} players={players} xiIds={xiIds} />
