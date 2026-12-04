@@ -95,8 +95,9 @@ export function withDefaults<T extends LineupEntry>(rawLineup: T[]): T[] {
   }
 
   if (parBackThree && centralEntry && centralDerEntry && centralIzqEntry) {
-    const der = { ...centralDerEntry, x: 0, y: 0 };
-    const izq = { ...centralIzqEntry, x: 0, y: 0 };
+    // symmetrizeBackThree solo ajusta el ancho: la altura sale del catálogo.
+    const der = { ...centralDerEntry, ...defaultCoordsFor('Central derecho', []) };
+    const izq = { ...centralIzqEntry, ...defaultCoordsFor('Central izquierdo', []) };
     symmetrizeBackThree([centralEntry, der, izq]);
     placed.push(der, izq);
   }
