@@ -8,6 +8,7 @@ import {
   pateosPorJugador,
   resumenRematadores,
   jugadorDelPateador,
+  pateadorDelCorner,
   zonaEnEscenario,
   atrasHabituales,
   minuto,
@@ -46,6 +47,9 @@ const ordenPosicion = (a: Player, b: Player) =>
 export interface ExtraGuardado {
   matchId?: string; // partido elegido a mano para el archivo del córner
   minutoJuego?: number; // inicio del tramo elegido
+  // Pateador elegido a mano ('' = volver al del CSV). Se aplica a todos los
+  // córners con el mismo nombre de Sportscode.
+  pateadorId?: string;
 }
 
 // Editor de rematadores, córner por córner. Cruza el córner con el partido
@@ -94,7 +98,16 @@ export function RematadoresModal({
     );
   };
 
-  const pateadorDe = (j: number) => (corners[j].pateador ? jugadorDelPateador(corners[j].pateador, players) : null);
+  // Pateadores elegidos a mano en esta sesión del editor, por nombre de
+  // Sportscode (los córners que llegan por props no se refrescan hasta
+  // cerrar). Clave '#índice' para córners sin nombre.
+  const [asignados, setAsignados] = useState<Record<string, string>>({});
+  const claveNombre = (j: number) => corners[j].pateador || `#${j}`;
+  const pateadorDe = (j: number) => {
+    const elegido = asignados[claveNombre(j)];
+    if (elegido != null) return elegido ? players.find((p) => p.id === elegido) ?? null : jugadorDelPateador(corners[j].pateador, players);
+    return pateadorDelCorner(players)(corners[j]);
+  };
   const [i, setI] = useState(inicial);
   const [tramoForzado, setTramoForzado] = useState<number | undefined>(undefined);
   const corner = corners[i];
@@ -151,6 +164,7 @@ export function RematadoresModal({
     try {
       const lista = [...draft].map(([playerId, zona]) => ({ playerId, zona }));
       await onGuardar(corner, lista, {
+        pateadorId: asignados[claveNombre(i)],
         matchId: matchElegido[corner.archivo],
         minutoJuego: ctx.match && !ctx.estimado ? ctx.tramos[ctx.tramo].desde : corner.minutoJuego,
       });
@@ -225,11 +239,43 @@ export function RematadoresModal({
         </p>
       )}
 
-      {corner.pateador && !pateador && (
-        <p className="text-xs text-amber-700 mb-2">
-          El pateador "{corner.pateador}" del CSV no coincide con ningún jugador del plantel (o coincide con más de uno).
-        </p>
-      )}
+      {(() => {
+        const automatico = corner.pateador ? jugadorDelPateador(corner.pateador, players) : null;
+        const manual = asignados[claveNombre(i)] ?? corner.pateadorId ?? '';
+        const sinCoincidir = !automatico;
+        return (
+          <div className={`flex flex-wrap items-center gap-2 mb-2 text-sm ${sinCoincidir && !manual ? 'text-amber-700' : 'text-slate-600'}`}>
+            <span>
+              Pateador{corner.pateador ? ` en Sportscode: "${corner.pateador}"` : ': sin dato en Sportscode'}
+              {sinCoincidir && !manual ? ' (no coincide con el plantel) →' : ' →'}
+            </span>
+            <select
+              className="input w-auto py-1"
+              value={manual}
+              onChange={(e) => {
+                const id = e.target.value;
+                setAsignados((a) => ({ ...a, [claveNombre(i)]: id }));
+                setDraft((d) => {
+                  const n = new Map(d);
+                  if (id) n.delete(id);
+                  return n;
+                });
+              }}
+            >
+              <option value="">{automatico ? `${automatico.nombre} (según Sportscode)` : 'Elegir pateador…'}</option>
+              {[...players].sort(ordenPosicion).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.dorsal != null ? `${p.dorsal} · ` : ''}
+                  {p.nombre}
+                </option>
+              ))}
+            </select>
+            {manual && corner.pateador && (
+              <span className="text-xs text-slate-400">Se aplica a todos los córners con "{corner.pateador}".</span>
+            )}
+          </div>
+        );
+      })()}
       {/* Partido y tramo: definen quiénes estaban en cancha. */}
       <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 mb-3 text-sm">
         <div className="flex flex-wrap items-center gap-2">
@@ -447,15 +493,7 @@ export function TablaRematadores({ corners, players, xiIds }: { corners: CornerB
   );
 }
 
-// Pateador (jugador del plantel) de cada córner, según el nombre de Sportscode.
-function pateadoresDe(players: Player[]) {
-  const cache = new Map<string, Player | null>();
-  return (c: CornerBP) => {
-    if (!c.pateador) return null;
-    if (!cache.has(c.pateador)) cache.set(c.pateador, jugadorDelPateador(c.pateador, players));
-    return cache.get(c.pateador) ?? null;
-  };
-}
+const pateadoresDe = pateadorDelCorner;
 
 function masComun<T>(items: T[], clave: (t: T) => string): T | undefined {
   const n = new Map<string, { t: T; n: number }>();

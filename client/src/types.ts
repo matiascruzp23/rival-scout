@@ -352,6 +352,9 @@ export interface CornerBP {
   // Minuto de juego desde el que rige el tramo del partido (entre cambios)
   // elegido al cargar los rematadores: define quiénes estaban en cancha.
   minutoJuego?: number;
+  // Pateador elegido a mano cuando el nombre de Sportscode no coincide con
+  // el plantel (p. ej. iniciales "CC"). Tiene prioridad sobre el nombre.
+  pateadorId?: string;
 }
 
 // Zona a la que ataca el jugador, o 'ATR' si se queda atrás.

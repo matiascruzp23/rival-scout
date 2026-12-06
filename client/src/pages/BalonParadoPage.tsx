@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import type { RivalContext } from "./RivalLayout";
-import type { BalonParadoData, LadoCorner, PerfilCorner, RematadorCorner } from "../types";
+import type { BalonParadoData, CornerBP, LadoCorner, PerfilCorner, RematadorCorner } from "../types";
 import { estimateNextXI, findReglaTorneo } from "../lib/stats";
 import { AtaqueAreaXI, RematadoresModal, TablaRematadores, type ExtraGuardado } from "../components/AtaqueArea";
 import { api } from "../api";
@@ -141,7 +141,14 @@ export default function BalonParadoPage() {
   }
 
   async function guardarRematadores(c: CornerConPartido, rematadores: RematadorCorner[], extra: ExtraGuardado) {
-    const archivos = (data?.archivos ?? []).map((a, ai) =>
+    // Pateador elegido a mano: a todos los córners con el mismo nombre de
+    // Sportscode (o solo a este si no trae nombre).
+    const conPateador = (x: CornerBP, ai: number, ci: number) => {
+      if (extra.pateadorId === undefined) return x;
+      const mismo = c.pateador ? x.pateador === c.pateador : ai === c.archivo && ci === c.indice;
+      return mismo ? { ...x, pateadorId: extra.pateadorId || undefined } : x;
+    };
+    const archivos = (data?.archivos ?? []).map((a0, ai) => ({ ...a0, corners: a0.corners.map((x, ci) => conPateador(x, ai, ci)) })).map((a, ai) =>
       ai !== c.archivo
         ? a
         : {

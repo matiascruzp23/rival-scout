@@ -204,13 +204,17 @@ export function todosLosCorners(data: BalonParadoData | null | undefined): Corne
 // tiempos (planilla de varios partidos), por su orden dentro del partido.
 export function conservarRematadores(nuevo: BalonParadoArchivo, viejo: BalonParadoArchivo | undefined): BalonParadoArchivo {
   if (!viejo) return nuevo;
-  if (!viejo.corners.some((c) => c.rematadores?.length)) return viejo.matchId ? { ...nuevo, matchId: viejo.matchId } : nuevo;
+  if (!viejo.corners.some((c) => c.rematadores?.length || c.pateadorId)) return viejo.matchId ? { ...nuevo, matchId: viejo.matchId } : nuevo;
   const conTiempo = nuevo.corners.every((c) => c.inicio > 0) && viejo.corners.every((c) => c.inicio > 0);
   return {
     ...nuevo,
     corners: nuevo.corners.map((c, i) => {
       const previo = conTiempo ? viejo.corners.find((v) => Math.abs(v.inicio - c.inicio) < 0.5) : viejo.corners[i];
-      return previo?.rematadores?.length ? { ...c, rematadores: previo.rematadores, minutoJuego: previo.minutoJuego } : c;
+      if (!previo) return c;
+      const conPateador = previo.pateadorId && previo.pateador === c.pateador ? { ...c, pateadorId: previo.pateadorId } : c;
+      return previo.rematadores?.length
+        ? { ...conPateador, rematadores: previo.rematadores, minutoJuego: previo.minutoJuego }
+        : conPateador;
     }),
     matchId: nuevo.matchId ?? viejo.matchId,
   };
@@ -380,15 +384,25 @@ export function tramoDelCorner(tramos: TramoPartido[], c: CornerBP): { indice: n
 // Córners pateados por cada jugador del plantel (cruzando el pateador del
 // CSV de Sportscode por nombre).
 export function pateosPorJugador(corners: CornerBP[], players: Player[]): Map<string, number> {
-  const cache = new Map<string, Player | null>();
+  const pateadorDe = pateadorDelCorner(players);
   const out = new Map<string, number>();
   for (const c of corners) {
-    if (!c.pateador) continue;
-    if (!cache.has(c.pateador)) cache.set(c.pateador, jugadorDelPateador(c.pateador, players));
-    const p = cache.get(c.pateador);
+    const p = pateadorDe(c);
     if (p) out.set(p.id, (out.get(p.id) ?? 0) + 1);
   }
   return out;
+}
+
+// Jugador del plantel que pateó cada córner: el elegido a mano o, si no, el
+// que coincide con el nombre de Sportscode. Devuelve una función con caché.
+export function pateadorDelCorner(players: Player[]): (c: CornerBP) => Player | null {
+  const cache = new Map<string, Player | null>();
+  return (c) => {
+    if (c.pateadorId) return players.find((p) => p.id === c.pateadorId) ?? null;
+    if (!c.pateador) return null;
+    if (!cache.has(c.pateador)) cache.set(c.pateador, jugadorDelPateador(c.pateador, players));
+    return cache.get(c.pateador) ?? null;
+  };
 }
 
 // Qué hace un jugador en un escenario: su opción más frecuente (zona o
@@ -649,7 +663,8 @@ export function piesPateadores(corners: CornerBP[], players: Player[]): Map<stri
     const detalleInferido =
       diestro > 0 && zurdo > 0 ? `inferido: ${diestro} de diestro, ${zurdo} de zurdo` : `inferido ${conDato}/${delPateador.length}`;
 
-    const jugador = jugadorDelPateador(nombre, players);
+    const manual = delPateador.find((c) => c.pateadorId)?.pateadorId;
+    const jugador = (manual && players.find((p) => p.id === manual)) || jugadorDelPateador(nombre, players);
     const delPlantel = jugador?.pie ? PIE_PLANTEL[jugador.pie] : null;
     if (delPlantel) {
       const discrepa =
