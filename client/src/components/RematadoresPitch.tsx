@@ -1,29 +1,22 @@
 import type { LadoCorner, Player, ZonaCorner } from '../types';
 import { nombreZona } from '../lib/balonParado';
 import { groupColor, positionDef } from '../lib/positions';
+import { ZONAS_IZQ } from './CornerZonesPitch';
 
 // Campograma de córner con jugadores ubicados en la zona a la que atacan
-// (círculo con el dorsal, apellido y opcionalmente un %). Las zonas son más
-// grandes que en el campograma de envíos (CornerZonesPitch) para que quepan
-// los jugadores, y tienen tamaño fijo: si no caben, los jugadores de esa zona
-// se achican en vez de que la zona invada a las vecinas.
+// (círculo con el dorsal, apellido y opcionalmente un %). Las zonas tienen
+// tamaño fijo: si no caben, los jugadores de esa zona se achican en vez de
+// que la zona invada a las vecinas.
 const W = 68;
 const FONDO = 3;
-const ALTO = 31;
+const ALTO = 29.5;
 const AREA = { x: (W - 40.32) / 2, w: 40.32, h: 16.5 };
 const CHICA = { x: (W - 18.32) / 2, w: 18.32, h: 5.5 };
 const ARCO = { x: (W - 7.32) / 2, w: 7.32 };
 const PENAL_Y = FONDO + 11;
 
-// Definidas para un córner desde la izquierda (1er palo a la izquierda).
-const ZONAS: Record<ZonaCorner, { x: number; y: number; w: number; h: number }> = {
-  C: { x: 1.2, y: 6, w: 10.6, h: 11 },
-  '1P': { x: 12.6, y: 3.3, w: 13.4, h: 8.6 },
-  ACH: { x: 26.6, y: 3.3, w: 14.8, h: 8.6 },
-  '2P': { x: 42, y: 3.3, w: 13.4, h: 8.6 },
-  PP: { x: 16, y: 12.4, w: 36, h: 8 },
-  R: { x: 14, y: 21, w: 40, h: 9.2 },
-};
+// Mismas zonas que el campograma de envíos (CornerZonesPitch).
+const ZONAS = ZONAS_IZQ;
 const ORDEN: ZonaCorner[] = ['C', '1P', 'ACH', '2P', 'PP', 'R'];
 
 function rect(z: ZonaCorner, lado: LadoCorner | '') {
@@ -96,11 +89,13 @@ export function RematadoresPitch({
 
   // Mayor escala (≤ 1) con que caben n fichas en la zona, probando 1, 2, …
   // filas.
+  // Zonas bajas (área chica): título más chico para dejar alto a las fichas.
+  const etiqueta = (h: number) => (h < 7 ? 1.35 : ETIQUETA);
   const acomodo = (n: number, w: number, h: number) => {
     let mejor = { s: 0, porFila: n, filas: 1 };
     for (let filas = 1; filas <= Math.max(1, n); filas++) {
       const porFila = Math.ceil(n / filas);
-      const s = Math.min(1, (w - 0.6) / (porFila * COL), (h - ETIQUETA - 0.2) / (filas * fila));
+      const s = Math.min(1, (w - 0.6) / (porFila * COL), (h - etiqueta(h) - 0.2) / (filas * fila));
       if (s > mejor.s) mejor = { s, porFila, filas };
     }
     return mejor;
@@ -134,7 +129,8 @@ export function RematadoresPitch({
           const { s, porFila } = acomodo(enZona.length, r.w, r.h);
           const envio = zonaEnvio === z;
           const altoContenido = Math.ceil(enZona.length / porFila) * fila * s;
-          const y0 = r.y + ETIQUETA + Math.max(0, (r.h - ETIQUETA - 0.2 - altoContenido) / 2) + 1.55 * s;
+          const et = etiqueta(r.h);
+          const y0 = r.y + et + Math.max(0, (r.h - et - 0.2 - altoContenido) / 2) + 1.55 * s;
           return (
             <g key={z}>
               <rect
@@ -150,7 +146,7 @@ export function RematadoresPitch({
                 strokeWidth={0.22}
                 strokeDasharray="0.8 0.5"
               />
-              <text x={r.x + 0.6} y={r.y + 1.45} fontSize={1.2} fontWeight={700} fill="#ffffff" fillOpacity={0.9} style={{ textTransform: 'uppercase' }}>
+              <text x={r.x + 0.6} y={r.y + (et < ETIQUETA ? 1.05 : 1.45)} fontSize={et < ETIQUETA ? 0.9 : 1.2} fontWeight={700} fill="#ffffff" fillOpacity={0.9} style={{ textTransform: 'uppercase' }}>
                 {nombreZona(z)}
               </text>
               {enZona.map((f, i) => {

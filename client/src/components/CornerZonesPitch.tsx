@@ -7,20 +7,24 @@ import { distribucionZonas, nombreZona, pct } from '../lib/balonParado';
 // la derecha se espejan, así "1er palo" queda siempre del lado del balón.
 const W = 68;
 const FONDO = 3;
-const ALTO = 31;
+const ALTO = 29.5;
 
 const AREA = { x: (W - 40.32) / 2, w: 40.32, h: 16.5 };
 const CHICA = { x: (W - 18.32) / 2, w: 18.32, h: 5.5 };
 const ARCO = { x: (W - 7.32) / 2, w: 7.32 };
 const PENAL_Y = FONDO + 11;
 
+// Distribución pedida por el cuerpo técnico: 1er y 2º palo como franjas
+// verticales a lo alto del área, área chica arriba al centro (del ancho del
+// área chica), punto penal debajo y rebote a lo ancho, por fuera del área.
+// La usan también los campogramas de rematadores (RematadoresPitch).
 export const ZONAS_IZQ: Record<ZonaCorner, { x: number; y: number; w: number; h: number }> = {
-  C: { x: 2.6, y: 5.4, w: 9.6, h: 9 },
-  '1P': { x: 14.5, y: 3.6, w: 11.6, h: 7 },
-  ACH: { x: 26.9, y: 3.6, w: 14.2, h: 7 },
-  '2P': { x: 41.9, y: 3.6, w: 11.6, h: 7 },
-  PP: { x: 22, y: 11.4, w: 24, h: 6.5 },
-  R: { x: 20, y: 19, w: 28, h: 8.6 },
+  C: { x: 1.8, y: 3.35, w: 11.2, h: 9.75 },
+  '1P': { x: 14.15, y: 3.35, w: 10.2, h: 15.9 },
+  ACH: { x: 24.9, y: 3.2, w: 18.2, h: 5.3 },
+  '2P': { x: 44.05, y: 3.35, w: 9.8, h: 15.9 },
+  PP: { x: 25.05, y: 9.5, w: 18.2, h: 9.75 },
+  R: { x: 13.4, y: 19.85, w: 41.2, h: 8.65 },
 };
 
 export function rectZona(zona: ZonaCorner, lado: LadoCorner | '') {
@@ -88,6 +92,8 @@ export function CornerZonesPitch({
           const p = pct(n, total);
           const cx = r.x + r.w / 2;
           const cy = r.y + r.h / 2;
+          // Zonas bajas (área chica): textos más juntos para que quepan.
+          const baja = r.h < 7;
           return (
             <g key={z}>
               <rect
@@ -105,9 +111,9 @@ export function CornerZonesPitch({
               />
               <text
                 x={cx}
-                y={cy - (mostrarPerfil ? 1.6 : 0.7)}
+                y={cy - (baja ? (mostrarPerfil ? 1.25 : 0.6) : mostrarPerfil ? 1.6 : 0.7)}
                 textAnchor="middle"
-                fontSize={1.45}
+                fontSize={baja ? 1.2 : 1.45}
                 fontWeight={700}
                 fill="#ffffff"
                 stroke="#14532d"
@@ -119,9 +125,9 @@ export function CornerZonesPitch({
               </text>
               <text
                 x={cx}
-                y={cy + (mostrarPerfil ? 1.1 : 2)}
+                y={cy + (baja ? (mostrarPerfil ? 0.85 : 1.6) : mostrarPerfil ? 1.1 : 2)}
                 textAnchor="middle"
-                fontSize={2.3}
+                fontSize={baja ? 2 : 2.3}
                 fontWeight={700}
                 fill="#ffffff"
                 stroke="#14532d"
@@ -133,9 +139,9 @@ export function CornerZonesPitch({
               {mostrarPerfil && n > 0 && (
                 <text
                   x={cx}
-                  y={cy + 2.9}
+                  y={cy + (baja ? 2.25 : 2.9)}
                   textAnchor="middle"
-                  fontSize={1.25}
+                  fontSize={baja ? 1.05 : 1.25}
                   fontWeight={600}
                   fill="#ffffff"
                   stroke="#14532d"
