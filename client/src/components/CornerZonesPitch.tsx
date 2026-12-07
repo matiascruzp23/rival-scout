@@ -15,20 +15,18 @@ const ARCO = { x: (W - 7.32) / 2, w: 7.32 };
 const PENAL_Y = FONDO + 11;
 
 // Distribución pedida por el cuerpo técnico: 1er y 2º palo como franjas
-// verticales a lo alto del área, área chica arriba al centro (del ancho del
-// área chica), punto penal debajo y rebote a lo ancho, por fuera del área.
-// Los palos son más anchos que el espacio al lado del área chica: debajo de
-// ella se ensanchan, con el rincón que tapa el área chica recortado ("corte").
-// La usan también los campogramas de rematadores (RematadoresPitch).
+// anchas a lo alto del área, área chica y punto penal en una columna central
+// del mismo ancho (área chica arriba, pegada al arco) y rebote a lo ancho,
+// por fuera del área. La usan también los campogramas de rematadores
+// (RematadoresPitch). "corte" permite recortar el rincón superior de una zona
+// (hoy no se usa).
 type Rect = { x: number; y: number; w: number; h: number };
 export type ZonaRect = Rect & { corte?: Rect };
-const ACH_RECT: Rect = { x: 24.9, y: 3.2, w: 18.2, h: 5.3 };
-const CORTE_Y = ACH_RECT.y + ACH_RECT.h + 0.4;
 export const ZONAS_IZQ: Record<ZonaCorner, ZonaRect> = {
   C: { x: 1.8, y: 3.35, w: 11.2, h: 9.75 },
-  '1P': { x: 14.2, y: 3.35, w: 13.1, h: 15.9, corte: { x: ACH_RECT.x - 0.4, y: 3.35, w: 27.3 - (ACH_RECT.x - 0.4), h: CORTE_Y - 3.35 } },
-  ACH: ACH_RECT,
-  '2P': { x: 40.85, y: 3.35, w: 13.1, h: 15.9, corte: { x: 40.85, y: 3.35, w: ACH_RECT.x + ACH_RECT.w + 0.4 - 40.85, h: CORTE_Y - 3.35 } },
+  '1P': { x: 14.2, y: 3.35, w: 13.1, h: 15.9 },
+  ACH: { x: 28.45, y: 3.3, w: 11.1, h: 5.1 },
+  '2P': { x: 40.7, y: 3.35, w: 13.1, h: 15.9 },
   PP: { x: 28.45, y: 9.5, w: 11.1, h: 9.75 },
   R: { x: 13.4, y: 19.85, w: 41.2, h: 8.65 },
 };
