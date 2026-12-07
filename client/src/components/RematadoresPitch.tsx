@@ -1,7 +1,7 @@
 import type { LadoCorner, Player, ZonaCorner } from '../types';
 import { nombreZona } from '../lib/balonParado';
 import { groupColor, positionDef } from '../lib/positions';
-import { ZONAS_IZQ } from './CornerZonesPitch';
+import { contornoZona, rectZona, utilZona } from './CornerZonesPitch';
 
 // Campograma de córner con jugadores ubicados en la zona a la que atacan
 // (círculo con el dorsal, apellido y opcionalmente un %). Las zonas tienen
@@ -16,13 +16,7 @@ const ARCO = { x: (W - 7.32) / 2, w: 7.32 };
 const PENAL_Y = FONDO + 11;
 
 // Mismas zonas que el campograma de envíos (CornerZonesPitch).
-const ZONAS = ZONAS_IZQ;
 const ORDEN: ZonaCorner[] = ['C', '1P', 'ACH', '2P', 'PP', 'R'];
-
-function rect(z: ZonaCorner, lado: LadoCorner | '') {
-  const r = ZONAS[z];
-  return lado === 'Derecha' ? { ...r, x: W - r.x - r.w } : r;
-}
 
 // Solo el apellido: con la inicial no caben dos jugadores lado a lado.
 function apellido(nombre: string) {
@@ -124,7 +118,8 @@ export function RematadoresPitch({
         <rect x={ARCO.x} y={FONDO - 1.6} width={ARCO.w} height={1.6} fill="#ffffff" fillOpacity={0.85} />
 
         {ORDEN.map((z) => {
-          const r = rect(z, lado);
+          const zr = rectZona(z, lado);
+          const r = utilZona(zr);
           const enZona = fichas.filter((f) => f.zona === z);
           const { s, porFila } = acomodo(enZona.length, r.w, r.h);
           const envio = zonaEnvio === z;
@@ -133,12 +128,8 @@ export function RematadoresPitch({
           const y0 = r.y + et + Math.max(0, (r.h - et - 0.2 - altoContenido) / 2) + 1.55 * s;
           return (
             <g key={z}>
-              <rect
-                x={r.x}
-                y={r.y}
-                width={r.w}
-                height={r.h}
-                rx={0.5}
+              <path
+                d={contornoZona(zr)}
                 fill={envio ? '#fcd34d' : '#ffffff'}
                 fillOpacity={envio ? 0.35 : 0.07}
                 stroke="#fef3c7"

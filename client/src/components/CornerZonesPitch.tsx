@@ -17,19 +17,47 @@ const PENAL_Y = FONDO + 11;
 // Distribución pedida por el cuerpo técnico: 1er y 2º palo como franjas
 // verticales a lo alto del área, área chica arriba al centro (del ancho del
 // área chica), punto penal debajo y rebote a lo ancho, por fuera del área.
+// Los palos son más anchos que el espacio al lado del área chica: debajo de
+// ella se ensanchan, con el rincón que tapa el área chica recortado ("corte").
 // La usan también los campogramas de rematadores (RematadoresPitch).
-export const ZONAS_IZQ: Record<ZonaCorner, { x: number; y: number; w: number; h: number }> = {
+type Rect = { x: number; y: number; w: number; h: number };
+export type ZonaRect = Rect & { corte?: Rect };
+const ACH_RECT: Rect = { x: 24.9, y: 3.2, w: 18.2, h: 5.3 };
+const CORTE_Y = ACH_RECT.y + ACH_RECT.h + 0.4;
+export const ZONAS_IZQ: Record<ZonaCorner, ZonaRect> = {
   C: { x: 1.8, y: 3.35, w: 11.2, h: 9.75 },
-  '1P': { x: 14.15, y: 3.35, w: 10.2, h: 15.9 },
-  ACH: { x: 24.9, y: 3.2, w: 18.2, h: 5.3 },
-  '2P': { x: 44.05, y: 3.35, w: 9.8, h: 15.9 },
-  PP: { x: 25.05, y: 9.5, w: 18.2, h: 9.75 },
+  '1P': { x: 14.2, y: 3.35, w: 13.1, h: 15.9, corte: { x: ACH_RECT.x - 0.4, y: 3.35, w: 27.3 - (ACH_RECT.x - 0.4), h: CORTE_Y - 3.35 } },
+  ACH: ACH_RECT,
+  '2P': { x: 40.85, y: 3.35, w: 13.1, h: 15.9, corte: { x: 40.85, y: 3.35, w: ACH_RECT.x + ACH_RECT.w + 0.4 - 40.85, h: CORTE_Y - 3.35 } },
+  PP: { x: 28.45, y: 9.5, w: 11.1, h: 9.75 },
   R: { x: 13.4, y: 19.85, w: 41.2, h: 8.65 },
 };
 
-export function rectZona(zona: ZonaCorner, lado: LadoCorner | '') {
+const espejar = (r: Rect): Rect => ({ ...r, x: W - r.x - r.w });
+
+export function rectZona(zona: ZonaCorner, lado: LadoCorner | ''): ZonaRect {
   const r = ZONAS_IZQ[zona];
-  return lado === 'Derecha' ? { ...r, x: W - r.x - r.w } : r;
+  if (lado !== 'Derecha') return r;
+  return { ...espejar(r), corte: r.corte && espejar(r.corte) };
+}
+
+// Contorno de la zona (rectángulo, o con el rincón superior recortado).
+export function contornoZona(r: ZonaRect): string {
+  const { x, y, w, h, corte: c } = r;
+  if (!c) return `M ${x},${y} H ${x + w} V ${y + h} H ${x} Z`;
+  const yc = c.y + c.h;
+  return c.x + c.w >= x + w - 0.01
+    ? `M ${x},${y} H ${c.x} V ${yc} H ${x + w} V ${y + h} H ${x} Z`
+    : `M ${x},${yc} H ${c.x + c.w} V ${y} H ${x + w} V ${y + h} H ${x} Z`;
+}
+
+// Parte de la zona a lo alto, sin el recorte: donde van textos y fichas.
+export function utilZona(r: ZonaRect): Rect {
+  const c = r.corte;
+  if (!c) return r;
+  return c.x + c.w >= r.x + r.w - 0.01
+    ? { x: r.x, y: r.y, w: c.x - r.x, h: r.h }
+    : { x: c.x + c.w, y: r.y, w: r.x + r.w - (c.x + c.w), h: r.h };
 }
 
 export function CornerZonesPitch({
@@ -87,7 +115,8 @@ export function CornerZonesPitch({
         <circle cx={W / 2} cy={PENAL_Y} r={0.25} fill="#ffffff" fillOpacity={0.55} />
 
         {(Object.keys(ZONAS_IZQ) as ZonaCorner[]).map((z) => {
-          const r = rectZona(z, lado);
+          const zr = rectZona(z, lado);
+          const r = utilZona(zr);
           const n = conteo[z];
           const p = pct(n, total);
           const cx = r.x + r.w / 2;
@@ -96,12 +125,8 @@ export function CornerZonesPitch({
           const baja = r.h < 7;
           return (
             <g key={z}>
-              <rect
-                x={r.x}
-                y={r.y}
-                width={r.w}
-                height={r.h}
-                rx={0.4}
+              <path
+                d={contornoZona(zr)}
                 fill="#fcd34d"
                 fillOpacity={n > 0 ? 0.15 + 0.6 * (n / max) : 0.04}
                 stroke="#fef3c7"
